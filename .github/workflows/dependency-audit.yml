@@ -1,0 +1,89 @@
+name: Audit des dépendances
+
+# Vérifie les deux arbres npm (racine et API) :
+# - les scripts d'installation sont bloqués (assertion sur le .npmrc du projet) ;
+# - les signatures/attestations du registre sont vérifiées ;
+# - les avis de production échouent à partir de « high » ;
+# - les avis critiques, dépendances de développement incluses, échouent aussi.
+#
+# Les deux audits sont exécutés même si l'un échoue (continue-on-error), puis une
+# étape finale fait échouer le job : on voit toujours les deux résultats.
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  schedule:
+    # Chaque lundi 06:00 UTC : détecte les avis publiés sans changement de code.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: audit (${{ matrix.directory }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - directory: "."
+            name: "racine (front + outillage)"
+          - directory: "backend"
+            name: "backend (API)"
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ matrix.directory }}/package-lock.json
+
+      # Avant toute installation : sans .npmrc, npm exécuterait les scripts des
+      # dépendances. L'assertion échoue si le fichier manque ou n'est pas effectif.
+      - name: Vérifier que les scripts d'installation sont bloqués
+        working-directory: ${{ matrix.directory }}
+        run: |
+          test -f .npmrc
+          test "$(npm config get ignore-scripts)" = "true"
+          echo "ignore-scripts=$(npm config get ignore-scripts)"
+
+      # Aligne npm sur la version déclarée dans packageManager, comme le
+      # requiert le champ engines (npm >= 11.10).
+      - name: Installer la version de npm déclarée
+        run: npm install --global npm@11.21.3 --ignore-scripts --no-fund --no-audit
+
+      # --ignore-scripts explicite : la protection ne dépend pas uniquement du
+      # .npmrc du dépôt.
+      - name: Installer les dépendances
+        working-directory: ${{ matrix.directory }}
+        run: npm ci --ignore-scripts
+
+      - name: Vérifier les signatures du registre
+        working-directory: ${{ matrix.directory }}
+        run: npm audit signatures
+
+      # --omit=dev : seules les dépendances servies en production comptent.
+      # --audit-level=high : sort en code 1 pour high et critical uniquement.
+      - name: Auditer les dépendances de production
+        id: audit_prod
+        continue-on-error: true
+        working-directory: ${{ matrix.directory }}
+        run: npm audit --omit=dev --audit-level=high
+
+      # Sans --omit=dev : inclut l'outillage. --audit-level=critical ne fait
+      # échouer que sur les critiques (les hautes sont déjà couvertes en prod).
+      - name: Auditer les critiques, développement inclus
+        id: audit_critical
+        continue-on-error: true
+        working-directory: ${{ matrix.directory }}
+        run: npm audit --audit-level=critical
+
+      - name: Échouer si un audit a échoué
+        if: steps.audit_prod.outcome == 'failure' || steps.audit_critical.outcome == 'failure'
+        run: exit 1
