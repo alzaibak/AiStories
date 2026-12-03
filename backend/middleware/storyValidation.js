@@ -410,6 +410,8 @@ const readingProgressSchema = z.object({
 
 const bookCheckoutSchema = z.object({
   language: z.enum(['ar', 'en', 'fr']).default('ar'),
+  // "paypal" approves on PayPal and is captured server-side, like donations.
+  method: z.enum(['card', 'paypal']).default('card'),
   promoCode: z.string().trim().min(2).max(64).optional(),
   digitalConsent: z.boolean().default(false),
   items: z.array(z.object({
@@ -596,6 +598,8 @@ const donationCheckoutSchema = z.object({
   }).optional(),
   tierId: z.number().int().positive().optional(),
   language: z.enum(['ar', 'en', 'fr']).default('ar'),
+  // "paypal" sends the donor to PayPal; "card" keeps the Stripe Checkout.
+  method: z.enum(['card', 'paypal']).default('card'),
   recurring: z.boolean().default(false),
   isAnonymous: z.boolean().default(false),
   displayName: z.string().trim().max(120).optional(),

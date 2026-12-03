@@ -2728,6 +2728,8 @@ export function DonationsPage() {
   const { data: campaigns, loading, error } = useRemote<DonationCampaignSummary[]>('/donation-campaigns?limit=50');
   const [amounts, setAmounts] = useState<Record<number, string>>({});
   const [recurring, setRecurring] = useState<Record<number, boolean>>({});
+  // One-time donations can be paid by card (Stripe) or PayPal.
+  const [methods, setMethods] = useState<Record<number, 'card' | 'paypal'>>({});
   const [busyId, setBusyId] = useState<number | null>(null);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
 
@@ -2744,10 +2746,12 @@ export function DonationsPage() {
     setBusyId(campaign.id);
     setCheckoutError(null);
     try {
+      const method = methods[campaign.id] || 'card';
       const { checkoutUrl } = await api.post<{ checkoutUrl: string }>(`/donation-campaigns/${campaign.id}/checkout`, {
         amount,
         language,
-        recurring: Boolean(recurring[campaign.id])
+        method,
+        recurring: method === 'paypal' ? false : Boolean(recurring[campaign.id])
       });
       window.location.assign(checkoutUrl);
     } catch (caught) {
@@ -2776,7 +2780,13 @@ export function DonationsPage() {
           <label className="min-w-0 flex-1 text-sm font-semibold">{t('مبلغ التبرع', language)}<input type="number" min="0.5" step="0.01" value={amounts[campaign.id] || '5'} onChange={(event) => setAmounts((current) => ({ ...current, [campaign.id]: event.target.value }))} dir="ltr" className="mt-1 w-full rounded-xl border border-line px-3 py-2.5 text-left" /></label>
           <button onClick={() => void donate(campaign)} disabled={busyId === campaign.id} className="self-end rounded-full bg-brand px-5 py-3 font-semibold text-brand-on disabled:opacity-50">{busyId === campaign.id ? t('جارٍ التحويل…', language) : t('تبرع الآن', language)}</button>
         </div>
-        <label className="mt-4 flex items-center gap-2 text-sm font-semibold text-ink"><input type="checkbox" checked={Boolean(recurring[campaign.id])} onChange={(event) => setRecurring((current) => ({ ...current, [campaign.id]: event.target.checked }))} />{t('اجعل التبرع شهريًا متكررًا', language)}</label>
+        <label className="mt-4 block text-sm font-semibold text-ink">{t('طريقة الدفع', language)}
+          <select value={methods[campaign.id] || 'card'} onChange={(event) => { const value = event.target.value as 'card' | 'paypal'; setMethods((current) => ({ ...current, [campaign.id]: value })); if (value === 'paypal') setRecurring((current) => ({ ...current, [campaign.id]: false })); }} className="mt-1 w-full rounded-xl border border-line px-3 py-2.5">
+            <option value="card">{t('بطاقة بنكية (Stripe)', language)}</option>
+            <option value="paypal">PayPal</option>
+          </select>
+        </label>
+        <label className="mt-4 flex items-center gap-2 text-sm font-semibold text-ink"><input type="checkbox" disabled={(methods[campaign.id] || 'card') === 'paypal'} checked={Boolean(recurring[campaign.id])} onChange={(event) => setRecurring((current) => ({ ...current, [campaign.id]: event.target.checked }))} />{t('اجعل التبرع شهريًا متكررًا', language)}{(methods[campaign.id] || 'card') === 'paypal' ? ` — ${t('المتكرر بالبطاقة فقط', language)}` : ''}</label>
       </article>;
     })}</div>
   </Container></main></SiteLayout>;
@@ -2832,6 +2842,7 @@ export function DonationCampaignPage() {
   const { data: campaign, loading, error } = useRemote<DonationCampaignDetail>(`/donation-campaigns/${encodeURIComponent(slug)}`);
   const [tierId, setTierId] = useState<number | null>(null);
   const [amount, setAmount] = useState('5');
+  const [method, setMethod] = useState<'card' | 'paypal'>('card');
   const [recurring, setRecurring] = useState(false);
   const [anonymous, setAnonymous] = useState(false);
   const [message, setMessage] = useState('');
@@ -2848,7 +2859,8 @@ export function DonationCampaignPage() {
       const response = await api.post<{ checkoutUrl: string }>(`/donation-campaigns/${campaign.id}/checkout`, {
         ...(tierId ? { tierId } : { amount: Number(amount) }),
         language,
-        recurring,
+        method,
+        recurring: method === 'paypal' ? false : recurring,
         isAnonymous: anonymous,
         ...(message.trim() ? { message: message.trim() } : {})
       });
@@ -2908,11 +2920,18 @@ export function DonationCampaignPage() {
         {campaign.canDonate === false && <p className="rounded-xl bg-gold-soft p-3 text-sm leading-6 text-gold-ink">هذه الحملة لا تقبل تبرعات جديدة حاليًا.</p>}
         {!!campaign.tiers?.length && <div className="space-y-2">{campaign.tiers.map((tier) => <label key={tier.id} className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border p-3 text-sm ${tierId === tier.id ? 'border-line bg-brand-soft' : 'border-line'}`}><span><input type="radio" name="tier" checked={tierId === tier.id} onChange={() => { setTierId(tier.id); setAmount(String(tier.amount)); }} className="me-2" />{tier.label}</span><strong>{formatPrice(tier.amount, campaign.currency, language)}</strong></label>)}</div>}
         {campaign.allowCustomAmount !== false && <label className="block text-sm font-semibold text-ink">مبلغ مخصص ({campaign.currency})<input type="number" min={Number(campaign.minAmount || 1)} max={campaign.maxAmount ? Number(campaign.maxAmount) : undefined} step="0.01" value={amount} onChange={(event) => { setAmount(event.target.value); setTierId(null); }} className="mt-2 w-full rounded-xl border border-line px-3 py-2.5" /></label>}
-        <label className="flex items-start gap-2 text-sm text-ink"><input type="checkbox" checked={recurring} onChange={(event) => setRecurring(event.target.checked)} className="mt-1" />تبرع شهري متكرر</label>
+        <fieldset>
+          <legend className="text-sm font-semibold text-ink">طريقة الدفع</legend>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <label className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border p-3 text-sm font-semibold ${method === 'card' ? 'border-line bg-brand-soft text-brand-ink' : 'border-line'}`}><input type="radio" name="donation-method" value="card" checked={method === 'card'} onChange={() => setMethod('card')} />بطاقة بنكية (Stripe)</label>
+            <label className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border p-3 text-sm font-semibold ${method === 'paypal' ? 'border-line bg-brand-soft text-brand-ink' : 'border-line'}`}><input type="radio" name="donation-method" value="paypal" checked={method === 'paypal'} onChange={() => { setMethod('paypal'); setRecurring(false); }} />PayPal</label>
+          </div>
+        </fieldset>
+        <label className="flex items-start gap-2 text-sm text-ink"><input type="checkbox" disabled={method === 'paypal'} checked={recurring} onChange={(event) => setRecurring(event.target.checked)} className="mt-1" />تبرع شهري متكرر{method === 'paypal' ? ' — المتكرر بالبطاقة فقط' : ''}</label>
         <label className="flex items-start gap-2 text-sm text-ink"><input type="checkbox" checked={anonymous} onChange={(event) => setAnonymous(event.target.checked)} className="mt-1" />إخفاء اسمي من قائمة الداعمين</label>
         <label className="block text-sm font-semibold text-ink">رسالة اختيارية<textarea rows={3} maxLength={2000} value={message} onChange={(event) => setMessage(event.target.value)} className="mt-2 w-full rounded-xl border border-line px-3 py-2.5" /></label>
-        <button disabled={busy || campaign.canDonate === false} className="w-full rounded-full bg-brand px-5 py-3.5 font-semibold text-brand-on disabled:opacity-50">{busy ? 'جارٍ التحويل…' : 'تبرع عبر Stripe'}</button>
-        <p className="text-center text-xs leading-6 text-ink-muted"><ShieldCheck size={13} className="inline" /> المبلغ يُحسب على الخادم؛ لا يمكن تعديل السعر من المتصفح.</p>
+        <button disabled={busy || campaign.canDonate === false} className="w-full rounded-full bg-brand px-5 py-3.5 font-semibold text-brand-on disabled:opacity-50">{busy ? 'جارٍ التحويل…' : method === 'paypal' ? 'تبرع عبر PayPal' : 'تبرع عبر Stripe'}</button>
+        <p className="text-center text-xs leading-6 text-ink-muted"><ShieldCheck size={13} className="inline" /> المبلغ يُحسب على الخادم؛ لا يمكن تعديله من المتصفح. {method === 'paypal' ? 'تُتمّ الموافقة على PayPal ثم تعود إلى هذه الصفحة لتأكيد التبرع.' : 'الدفع الآمن عبر Stripe.'}</p>
       </form>
     </Container>
   </main></SiteLayout>;
@@ -3090,6 +3109,7 @@ export function CartPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busyBook, setBusyBook] = useState<number | null>(null);
   const [checkingOut, setCheckingOut] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<'card' | 'paypal'>('card');
   const [promoCode, setPromoCode] = useState('');
   const [digitalConsent, setDigitalConsent] = useState(false);
   const [consentError, setConsentError] = useState<string | null>(null);
@@ -3276,11 +3296,15 @@ export function CartPage() {
       }
       return;
     }
+    if (paymentMethod === 'paypal' && promoCode.trim()) {
+      setError('رموز الخصم غير مدعومة مع PayPal حاليًا. أزل الرمز أو اختر البطاقة.');
+      return;
+    }
     setCheckingOut(true);
     setError(null);
     try {
       const key = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
-      const response = await api.post<{ checkoutUrl: string; orderId: number }>('/payments/books/checkout', {
+      const response = await api.post<{ checkoutUrl: string; orderId: number; paymentProvider?: 'stripe' | 'paypal' }>('/payments/books/checkout', {
         items: cart.items.map((item) => ({
           bookId: item.bookId,
           quantity: item.quantity,
@@ -3288,6 +3312,7 @@ export function CartPage() {
           ...(item.format === 'ebook' && item.language ? { language: item.language } : {})
         })),
         language,
+        method: paymentMethod,
         digitalConsent: hasEbook ? digitalConsent : false,
         ...(promoCode.trim() ? { promoCode: promoCode.trim() } : {}),
         ...(cart.hasPhysical ? { shippingAddress } : {})
@@ -3341,7 +3366,13 @@ export function CartPage() {
         {cart.hasPrint && cart.shippingCountry && cart.shippingCountryAllowed === false && <p role="alert" className="rounded-xl bg-danger-soft p-3 text-xs font-semibold leading-5 text-danger">
           لا نوصّل الكتب المطبوعة إلى {countryLabel(cart.shippingCountry, language)}. اختر إحدى الدول المتاحة أعلاه أو احذف الكتب المطبوعة من السلة.
         </p>}{promoCode.trim() && <p className="text-xs text-brand-ink">يُطبّق رمز الخصم عند إنشاء الطلب ويُتحقق منه على الخادم.</p>}<div className="flex justify-between text-lg font-semibold text-brand-ink"><span>الإجمالي</span><span>{formatPrice(cart.total, cart.currency, language)}</span></div></div>
-        {!cart.hasMysteryBox && <label className="block text-sm font-semibold text-ink">رمز الخصم (اختياري)<input value={promoCode} onChange={(event) => setPromoCode(event.target.value.toUpperCase())} maxLength={64} dir="ltr" className="mt-2 w-full rounded-xl border border-line px-3 py-2.5 text-left" /></label>}
+        {!cart.hasMysteryBox && <fieldset className="space-y-2 rounded-2xl border border-line p-4">
+          <legend className="px-2 text-sm font-semibold text-brand-ink">طريقة الدفع</legend>
+          <label className={`flex cursor-pointer items-center gap-2 rounded-xl border p-3 text-sm font-semibold ${paymentMethod === 'card' ? 'border-brand bg-brand-soft text-brand-ink' : 'border-line'}`}><input type="radio" name="book-payment-method" value="card" checked={paymentMethod === 'card'} onChange={() => setPaymentMethod('card')} />بطاقة عبر Stripe</label>
+          <label className={`flex cursor-pointer items-center gap-2 rounded-xl border p-3 text-sm font-semibold ${paymentMethod === 'paypal' ? 'border-brand bg-brand-soft text-brand-ink' : 'border-line'}`}><input type="radio" name="book-payment-method" value="paypal" checked={paymentMethod === 'paypal'} onChange={() => setPaymentMethod('paypal')} />PayPal</label>
+          <p className="text-[11px] leading-5 text-ink-muted">{paymentMethod === 'paypal' ? 'تُتمّ الموافقة على PayPal ثم تعود إلى هذه الصفحة؛ يُتحقق من المبلغ ويُسجل الطلب على الخادم.' : 'دفع آمن عبر Stripe. لا نحتفظ ببيانات البطاقة.'}</p>
+        </fieldset>}
+        {!cart.hasMysteryBox && <label className="block text-sm font-semibold text-ink">رمز الخصم (اختياري)<input value={promoCode} onChange={(event) => setPromoCode(event.target.value.toUpperCase())} maxLength={64} dir="ltr" disabled={paymentMethod === 'paypal'} className="mt-2 w-full rounded-xl border border-line px-3 py-2.5 text-left disabled:opacity-50" />{paymentMethod === 'paypal' && <span className="mt-1 block text-[11px] font-normal leading-5 text-ink-muted">رموز الخصم متاحة مع البطاقة فقط حاليًا.</span>}</label>}
         {!cartHasPrint && cartBoxNeedsShipping && <fieldset className="space-y-3"><legend className="text-sm font-semibold text-brand-ink">بلد توصيل الصندوق</legend>
           <input required placeholder="رمز الدولة (FR)" minLength={2} maxLength={2} value={shippingAddress.country} onChange={(event) => setShippingAddress({ ...shippingAddress, country: event.target.value.toUpperCase() })} className="w-full rounded-xl border border-line px-3 py-2.5 uppercase" />
           <p className="text-[11px] leading-5 text-ink-muted">يُحسب الشحن حسب هذا البلد، ويُجمع العنوان الكامل أثناء الدفع الآمن.</p>
@@ -3359,8 +3390,8 @@ export function CartPage() {
               </select>
               : <input required placeholder="رمز الدولة (FR)" minLength={2} maxLength={2} value={shippingAddress.country} onChange={(event) => { const country = event.target.value.toUpperCase(); storePreferredShippingCountry(country); setShippingAddress({ ...shippingAddress, country }); }} className="rounded-xl border border-line px-3 py-2.5 uppercase" />}<input required placeholder="الهاتف" value={shippingAddress.phone} onChange={(event) => setShippingAddress({ ...shippingAddress, phone: event.target.value })} className="rounded-xl border border-line px-3 py-2.5" /></div></fieldset>}
         {cart.items.some((item) => item.format === 'ebook' || (item.format === 'mystery_box' && item.requiresDigitalConsent)) && <div><label className={`flex items-start gap-2 rounded-xl border p-3 text-xs leading-6 text-brand-ink ${consentError ? 'border-danger bg-danger-soft' : 'border-transparent bg-brand-soft'}`}><input type="checkbox" checked={digitalConsent} onChange={(event) => { setDigitalConsent(event.target.checked); if (event.target.checked) setConsentError(null); }} className="mt-1" />أوافق على البدء الفوري في تنزيل الكتب الإلكترونية، وأعلم أن حق التراجع عن المحتوى الرقمي يسقط بعد بدء التنزيل.</label>{consentError && <p role="alert" className="mt-2 text-sm font-semibold text-danger">{consentError}</p>}</div>}
-        <button type="submit" disabled={checkingOut || !cart.items.length} className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-brand px-5 py-3.5 font-semibold text-brand-on disabled:opacity-50"><CreditCard size={17} /> {checkingOut ? 'جارٍ تحويلك للدفع…' : 'إتمام الدفع الآمن'}</button>
-        <p className="text-center text-xs leading-6 text-ink-muted"><ShieldCheck size={13} className="inline" /> دفع آمن عبر Stripe. لا نحتفظ ببيانات البطاقة.</p>
+        <button type="submit" disabled={checkingOut || !cart.items.length} className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-brand px-5 py-3.5 font-semibold text-brand-on disabled:opacity-50"><CreditCard size={17} /> {checkingOut ? 'جارٍ تحويلك للدفع…' : paymentMethod === 'paypal' ? 'الدفع عبر PayPal' : 'إتمام الدفع الآمن'}</button>
+        <p className="text-center text-xs leading-6 text-ink-muted"><ShieldCheck size={13} className="inline" /> {paymentMethod === 'paypal' ? 'يُحوَّل المبلغ ويُؤكَّد على الخادم بعد موافقة PayPal.' : 'دفع آمن عبر Stripe. لا نحتفظ ببيانات البطاقة.'}</p>
       </form>
     </div>}
   </Container></main></SiteLayout>;
@@ -4500,6 +4531,127 @@ export function AdminSubscriptionsPage() {
   </Container></main>, language);
 }
 
+/**
+ * PayPal sends the donor back here: the browser never marks the donation
+ * paid, it polls the API which captures and verifies server-side.
+ */
+function PaypalDonationReturn({ donationId }: { donationId: string }) {
+  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempts, setAttempts] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    let poll = 0;
+    let timer: number | undefined;
+    const check = async () => {
+      poll += 1;
+      try {
+        const result = await api.get<{ status: string }>(`/payments/donations/${encodeURIComponent(donationId)}/status`);
+        if (!active) return;
+        setStatus(result.status);
+        if (['paid', 'refunded', 'failed', 'amount_mismatch', 'canceled'].includes(result.status)) return;
+        if (poll >= 10) {
+          setAttempts(poll);
+          return;
+        }
+        timer = window.setTimeout(check, 2000);
+      } catch (caught) {
+        if (!active) return;
+        if (poll >= 10) {
+          setAttempts(poll);
+          setError(caught instanceof Error ? caught.message : 'تعذر التحقق من الدفع.');
+          return;
+        }
+        timer = window.setTimeout(check, 2000);
+      }
+    };
+    void check();
+    return () => {
+      active = false;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [donationId]);
+
+  const paid = status === 'paid';
+  const failed = ['failed', 'amount_mismatch', 'canceled', 'refunded'].includes(status || '');
+  return <SiteLayout><main><Container className="max-w-3xl py-14 sm:py-20">
+    <span className={`grid h-14 w-14 place-items-center rounded-2xl ${paid ? 'bg-brand-soft text-brand-ink' : failed ? 'bg-danger-soft text-danger' : 'bg-gold-soft text-gold-ink'}`}>{paid ? <Check size={25} /> : <CreditCard size={24} />}</span>
+    <h1 className="mt-6 text-3xl font-semibold leading-relaxed text-brand-ink">{paid ? 'تم تأكيد التبرع' : failed ? 'لم يكتمل التبرع' : 'جارٍ تأكيد تبرع PayPal'}</h1>
+    <p className="mt-4 leading-8 text-ink-muted">{paid
+      ? 'شكرًا لدعمك؛ تم تسجيل تبرعك.'
+      : failed
+        ? 'لم يُسجّل PayPal هذا التبرع. لم يُخصم منك شيء.'
+        : attempts >= 10
+          ? 'قد يستغرق تحديث الحالة لحظات بعد عودتك من PayPal. يمكنك تحديث الصفحة.'
+          : 'نتحقق من حالة الدفع مباشرة لدى PayPal…'}</p>
+    {error && <div className="mt-5"><ErrorState message={error} /></div>}
+    <button onClick={() => window.location.reload()} className="mt-7 inline-flex items-center gap-2 rounded-full bg-brand px-6 py-3 font-semibold text-brand-on"><RefreshCw size={16} /> تحديث حالة الدفع</button>
+    <Link to="/donations" className="mr-3 mt-7 inline-flex font-semibold text-brand-ink">العودة إلى التبرعات</Link>
+  </Container></main></SiteLayout>;
+}
+
+/**
+ * PayPal sends the buyer back here: the browser never marks a book order paid;
+ * it polls the API, which captures and verifies the amount server-side.
+ */
+function PaypalOrderReturn({ orderId }: { orderId: string }) {
+  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempts, setAttempts] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    let poll = 0;
+    let timer: number | undefined;
+    const check = async () => {
+      poll += 1;
+      try {
+        const result = await api.get<{ order: { status: string } }>(`/orders/${encodeURIComponent(orderId)}/status`);
+        if (!active) return;
+        const next = result.order?.status || 'pending_payment';
+        setStatus(next);
+        if (['paid', 'fulfilled', 'failed', 'expired', 'canceled', 'cancelled', 'refunded', 'partially_refunded', 'amount_mismatch'].includes(next)) return;
+        if (poll >= 10) {
+          setAttempts(poll);
+          return;
+        }
+        timer = window.setTimeout(check, 2000);
+      } catch (caught) {
+        if (!active) return;
+        if (poll >= 10) {
+          setAttempts(poll);
+          setError(caught instanceof Error ? caught.message : 'تعذر التحقق من الدفع.');
+          return;
+        }
+        timer = window.setTimeout(check, 2000);
+      }
+    };
+    void check();
+    return () => {
+      active = false;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [orderId]);
+
+  const paid = ['paid', 'fulfilled'].includes(status || '');
+  const failed = ['failed', 'expired', 'canceled', 'cancelled', 'refunded', 'partially_refunded', 'amount_mismatch'].includes(status || '');
+  return <SiteLayout><main><Container className="max-w-3xl py-14 sm:py-20">
+    <span className={`grid h-14 w-14 place-items-center rounded-2xl ${paid ? 'bg-brand-soft text-brand-ink' : failed ? 'bg-danger-soft text-danger' : 'bg-gold-soft text-gold-ink'}`}>{paid ? <Check size={25} /> : <CreditCard size={24} />}</span>
+    <h1 className="mt-6 text-3xl font-semibold leading-relaxed text-brand-ink">{paid ? 'تم تأكيد طلب الكتب' : failed ? 'لم يكتمل طلب الكتب' : 'جارٍ تأكيد دفع PayPal'}</h1>
+    <p className="mt-4 leading-8 text-ink-muted">{paid
+      ? 'استلمنا دفعتك؛ أُضيفت الكتب إلى حسابك وأُرسل تأكيد الطلب على بريدك.'
+      : failed
+        ? 'لم يُسجّل PayPal هذا الطلب. لم يُخصم منك شيء أو ستُعاد الحالة إلى الخادم.'
+        : attempts >= 10
+          ? 'قد يستغرق تحديث الحالة لحظات بعد عودتك من PayPal. يمكنك تحديث الصفحة.'
+          : 'نتحقق من حالة الطلب مباشرة لدى PayPal…'}</p>
+    {error && <div className="mt-5"><ErrorState message={error} /></div>}
+    <button onClick={() => window.location.reload()} className="mt-7 inline-flex items-center gap-2 rounded-full bg-brand px-6 py-3 font-semibold text-brand-on"><RefreshCw size={16} /> تحديث حالة الدفع</button>
+    <Link to="/account" className="mr-3 mt-7 inline-flex font-semibold text-brand-ink">طلباتي</Link>
+  </Container></main></SiteLayout>;
+}
+
 type CheckoutResult = {
   kind: 'book' | 'subscription' | 'donation';
   status: string;
@@ -4516,12 +4668,17 @@ export function CheckoutResultPage() {
   const [searchParams] = useSearchParams();
   const language = useSiteLanguage();
   const sessionId = searchParams.get('session_id');
+  const paypalReturn = searchParams.get('paypal');
+  const paypalDonationId = searchParams.get('donation_id');
+  const paypalOrderId = searchParams.get('order_id');
   const { user, isLoading } = useStoryAuth();
   const { data: result, error, loading } = useRemote<CheckoutResult>(
     sessionId ? `/payments/session/${encodeURIComponent(sessionId)}` : ''
   );
   if (isLoading) return <SiteLayout><Container className="py-16"><LoadingState /></Container></SiteLayout>;
   if (!user) return <Navigate to="/login" replace />;
+  if (paypalReturn && paypalOrderId) return <PaypalOrderReturn orderId={paypalOrderId} />;
+  if (paypalReturn && paypalDonationId) return <PaypalDonationReturn donationId={paypalDonationId} />;
   const paid = result?.status === 'paid' || result?.status === 'active' || result?.accessActive;
 
   return <SiteLayout><main><Container className="max-w-3xl py-14 sm:py-20">

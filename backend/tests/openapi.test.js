@@ -1,13 +1,82 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const openApiDocument = require('../openapi');
+const { app } = require('../index');
 
-test('la documentation OpenAPI décrit chaque opération active de l’API', () => {
-  const operationCount = Object.values(openApiDocument.paths)
-    .reduce((count, path) => count + Object.keys(path).length, 0);
+const HTTP_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace']);
 
+/** `:id` (Express) et `{id}` (OpenAPI) désignent le même segment : on les ramène à `{}`. */
+function normalizePath(path) {
+  return path
+    .replace(/\/+/g, '/')
+    .replace(/\/:[A-Za-z0-9_]+/g, '/{}')
+    .replace(/\/\{(?!\})[A-Za-z0-9_]+\}/g, '/{}')
+    .replace(/\/$/, '') || '/';
+}
+
+function operationKey(method, path) {
+  // Les chemins OpenAPI sont relatifs à la racine de l'API (/api/v1), comme le
+  // public cible : on retire le préfixe de montage avant de comparer.
+  return `${method.toUpperCase()} ${normalizePath(path).replace(/^\/api\/v1/, '') || '/'}`;
+}
+
+/** Chemin de montage d'un routeur Express (`/api/v1`, etc.). */
+function mountPath(layer) {
+  const source = layer.regexp?.source || '';
+  const match = source.match(/^\^\\\/(.*?)\\\/\?\(\?=/);
+  if (!match) return '';
+  return '/' + match[1].replace(/\\\//g, '/');
+}
+
+/** Toutes les opérations réellement servies par l'application, sous la forme « METHODE /chemin ». */
+function collectRegisteredRoutes(stack, prefix = '', output = new Set()) {
+  for (const layer of stack) {
+    if (layer.route) {
+      for (const method of Object.keys(layer.route.methods)) {
+        if (method === '_all') continue;
+        output.add(operationKey(method, prefix + layer.route.path));
+      }
+    } else if (layer.name === 'router' && layer.handle?.stack) {
+      collectRegisteredRoutes(layer.handle.stack, prefix + mountPath(layer), output);
+    }
+  }
+  return output;
+}
+
+/** Opérations publiées dans le contrat OpenAPI, méthodes HTTP uniquement. */
+function collectDocumentedOperations(document) {
+  const operations = [];
+  for (const [path, item] of Object.entries(document.paths)) {
+    for (const key of Object.keys(item)) {
+      if (HTTP_METHODS.has(key)) operations.push(operationKey(key, path));
+    }
+  }
+  return operations;
+}
+
+test('la documentation OpenAPI ne décrit que des routes réelles et mesure sa couverture', (t) => {
+  const documented = collectDocumentedOperations(openApiDocument);
+  const registered = collectRegisteredRoutes(app._router.stack);
+  const documentedSet = new Set(documented);
+
+  // Contrat publié : 122 opérations. Le nombre est figé volontairement, mais il
+  // est désormais adossé aux routes réelles ci-dessous au lieu de dériver seul.
   assert.equal(openApiDocument.openapi, '3.0.3');
-  assert.equal(operationCount, 119);
+  assert.equal(documented.length, 122);
+
+  // Aucune opération fantôme : chaque entrée documentée correspond à une route
+  // réellement montée dans l'application.
+  const withoutRoute = documented.filter((operation) => !registered.has(operation));
+  assert.deepEqual(withoutRoute, [], `Opérations documentées sans route : ${withoutRoute.join(', ')}`);
+
+  // La couverture est partielle et assumée (le contrat ne publie pas les routes
+  // internes d'administration). On l'expose dans le rapport au lieu de la taire.
+  const undocumented = [...registered].filter((operation) => !documentedSet.has(operation));
+  t.diagnostic(
+    `couverture OpenAPI : ${documented.length}/${registered.size} opérations enregistrées documentées, ` +
+    `${undocumented.length} non documentées (hors contrat publié)`
+  );
+
   assert.ok(openApiDocument.paths['/auth/password/request-code']);
   assert.ok(openApiDocument.paths['/auth/password/verify-code']);
   assert.ok(openApiDocument.paths['/auth/password/reset']);

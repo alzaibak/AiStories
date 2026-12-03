@@ -484,8 +484,14 @@ const StoreOrder = sequelize.define('StoreOrder', {
   // also apply to shipping, so this is the only exact refund cap.
   paidAmount: { type: DataTypes.DECIMAL(10, 2), allowNull: true },
   shippingAddress: { type: DataTypes.JSON, allowNull: true },
+  // "card" is paid through Stripe Checkout; "paypal" is approved on PayPal
+  // and captured server-side, never in the browser.
+  paymentProvider: { type: DataTypes.ENUM('stripe', 'paypal'), allowNull: false, defaultValue: 'stripe' },
   stripeCheckoutSessionId: { type: DataTypes.STRING(255), allowNull: true, unique: true },
-  stripePaymentIntentId: { type: DataTypes.STRING(255), allowNull: true }
+  stripePaymentIntentId: { type: DataTypes.STRING(255), allowNull: true },
+  paypalOrderId: { type: DataTypes.STRING(255), allowNull: true, unique: true },
+  paypalCaptureId: { type: DataTypes.STRING(255), allowNull: true, unique: true },
+  paypalRefundId: { type: DataTypes.STRING(255), allowNull: true }
 }, { ...timestamps, tableName: 'store_orders', indexes: [{ fields: ['userId', 'status'] }] });
 
 const StoreOrderItem = sequelize.define('StoreOrderItem', {
@@ -746,7 +752,7 @@ const Donation = sequelize.define('Donation', {
   isAnonymous: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   displayName: { type: DataTypes.STRING(120), allowNull: true },
   message: { type: DataTypes.TEXT, allowNull: true },
-  source: { type: DataTypes.ENUM('stripe', 'manual_cash', 'manual_bank'), allowNull: false, defaultValue: 'stripe' },
+  source: { type: DataTypes.ENUM('stripe', 'paypal', 'manual_cash', 'manual_bank'), allowNull: false, defaultValue: 'stripe' },
   tierId: { type: DataTypes.INTEGER, allowNull: true },
   status: {
     type: DataTypes.ENUM('pending', 'paid', 'failed', 'refunded', 'canceled', 'amount_mismatch'),
@@ -756,7 +762,10 @@ const Donation = sequelize.define('Donation', {
   stripeCheckoutSessionId: { type: DataTypes.STRING(255), allowNull: true, unique: true },
   stripeInvoiceId: { type: DataTypes.STRING(255), allowNull: true, unique: true },
   stripePaymentIntentId: { type: DataTypes.STRING(255), allowNull: true },
-  paidAt: { type: DataTypes.DATE, allowNull: true }
+  paidAt: { type: DataTypes.DATE, allowNull: true },
+  // PayPal Orders/Capture references: one order and one capture per donation.
+  paypalOrderId: { type: DataTypes.STRING(255), allowNull: true, unique: true },
+  paypalCaptureId: { type: DataTypes.STRING(255), allowNull: true, unique: true }
 }, { ...timestamps, tableName: 'donations' });
 
 const RecurringDonation = sequelize.define('RecurringDonation', {
@@ -853,6 +862,17 @@ const StripeEvent = sequelize.define('StripeEvent', {
   processedAt: { type: DataTypes.DATE, allowNull: true }
 }, { ...timestamps, tableName: 'stripe_events', indexes: [{ fields: ['status', 'receivedAt'] }] });
 
+const PaypalEvent = sequelize.define('PaypalEvent', {
+  id,
+  paypalEventId: { type: DataTypes.STRING(255), allowNull: false, unique: true },
+  type: { type: DataTypes.STRING(120), allowNull: false },
+  payloadSummary: { type: DataTypes.JSON, allowNull: false, defaultValue: {} },
+  status: { type: DataTypes.ENUM('received', 'processed', 'ignored', 'failed'), allowNull: false, defaultValue: 'received' },
+  error: { type: DataTypes.TEXT, allowNull: true },
+  receivedAt: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
+  processedAt: { type: DataTypes.DATE, allowNull: true }
+}, { ...timestamps, tableName: 'paypal_events', indexes: [{ fields: ['status', 'receivedAt'] }] });
+
 const DownloadToken = sequelize.define('DownloadToken', {
   id,
   tokenHash: { type: DataTypes.STRING(64), allowNull: false, unique: true },
@@ -939,7 +959,7 @@ const models = {
   BadgeSettings: require('./badges').BadgeSettings, Certificate, StoryReview, StoryRequest,
   CommunityEvent, EventEntry, Team, TeamMember, DonationCampaign, Donation, RecurringDonation, PromoCode, PromoCodeRedemption,
   EmailTemplate, ScheduledReminder, PolicyPage,
-  StoreOrderEvent, StripeEvent, DownloadToken, DownloadLog, SecurityEvent,
+  StoreOrderEvent, StripeEvent, PaypalEvent, DownloadToken, DownloadLog, SecurityEvent,
   DonationTier, CampaignItem, DistributionPlace, CampaignUpdate
 };
 

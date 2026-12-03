@@ -1,5 +1,6 @@
 const express = require('express');
 const { Op } = require('sequelize');
+const { logError } = require('../utils/errorLogging');
 const {
   Book,
   Donation,
@@ -19,6 +20,7 @@ const {
   StoreOrderItem,
   StoreOrderEvent,
   StripeEvent,
+  PaypalEvent,
   DonationTier,
   DownloadToken,
   Subscription,
@@ -44,6 +46,14 @@ const {
   getInvoiceSubscriptionId,
   BLOCKING_SUBSCRIPTION_STATUSES
 } = require('../utils/stripe');
+const paypal = require('../utils/paypal');
+const { captureOrderId, captureDonationId, captureMatchesDonation, captureAmount } = require('../utils/paypalDonations');
+const {
+  storeOrderIdFromCapture,
+  captureIdFromRefund,
+  captureMatchesOrder,
+  refundIsFull
+} = require('../utils/paypalOrders');
 const { recordAudit } = require('../utils/audit');
 const { requestedLanguage } = require('../utils/contentLocalization');
 const { localizePlan } = require('../utils/planLocalization');
@@ -89,7 +99,7 @@ async function cleanupCheckoutFailure(cleanups) {
     try {
       await cleanup();
     } catch (error) {
-      console.error(`Échec du nettoyage du checkout (${description}) :`, error);
+      logError(`Échec du nettoyage du checkout (${description}) :`, error);
     }
   }
 }
@@ -107,6 +117,104 @@ function decimalFromMinor(amount) {
 async function sendRequiredTemplateEmail(options) {
   const sent = await sendTemplateEmail(options);
   if (!sent) throw new Error(`The active email template "${options.templateCode}" is missing a localized subject or body.`);
+}
+
+async function sendDonationReceiptEmail(donationId) {
+  const donation = await Donation.findByPk(donationId, {
+    include: [{ model: DonationCampaign, as: 'campaign', attributes: ['slug', 'translations'] }]
+  });
+  if (!donation?.userId) return;
+  const user = await User.findByPk(donation.userId);
+  if (!user) return;
+  const language = requestedLanguage(user.language);
+  await sendRequiredTemplateEmail({
+    templateCode: 'donation_receipt',
+    to: user.email,
+    language,
+    variables: {
+      firstName: user.firstName,
+      amount: donation.amount,
+      currency: donation.currency,
+      ...(donation.campaign ? {
+        campaign: donation.campaign.translations?.[language]?.title
+          || donation.campaign.translations?.ar?.title
+          || donation.campaign.slug
+      } : {})
+    },
+    purpose: 'donation receipt'
+  });
+}
+
+async function sendOrderConfirmationEmail(orderId) {
+  const order = await StoreOrder.findByPk(orderId);
+  if (!order) throw new Error(`Store order ${orderId} was not found.`);
+  const user = await User.findByPk(order.userId);
+  if (!user) throw new Error(`The reader for store order ${orderId} was not found.`);
+  await sendRequiredTemplateEmail({
+    templateCode: 'order_confirmation',
+    to: user.email,
+    language: requestedLanguage(user.language),
+    variables: {
+      firstName: user.firstName,
+      orderId: order.id,
+      total: order.total,
+      currency: order.currency
+    },
+    purpose: 'order confirmation'
+  });
+}
+
+function paypalDonationForCapture(capture, transaction) {
+  const orderId = captureOrderId(capture);
+  const donationId = captureDonationId(capture);
+  // Never fall back to a broad query: a missing reference must match nothing.
+  if (!donationId && !orderId) return Promise.resolve(null);
+  return Donation.findOne({
+    where: donationId ? { id: donationId } : { paypalOrderId: orderId },
+    transaction,
+    lock: transaction.LOCK.UPDATE
+  });
+}
+
+async function markPaypalDonationPaid(capture, { transaction, req = null, source = 'paypal' } = {}) {
+  const donation = await paypalDonationForCapture(capture, transaction);
+  if (!donation) {
+    // A capture we cannot attach is never credited: log it and let the event
+    // be acknowledged rather than retried forever.
+    console.error('The donation for this PayPal capture was not found.');
+    return { settled: false, missing: true, donation: null };
+  }
+  if (donation.status === 'paid') return { settled: false, alreadyPaid: true, donation };
+  if (donation.status !== 'pending') return { settled: false, donation };
+  if (capture?.status !== 'COMPLETED') return { settled: false, donation };
+  const verification = captureMatchesDonation(capture, donation);
+  if (!verification.matches) {
+    await donation.update({ status: 'amount_mismatch', paypalCaptureId: capture.id || null }, { transaction });
+    await logSecurityEvent(req || {}, {
+      type: 'donation_amount_mismatch',
+      severity: 'critical',
+      reason: `Donation ${donation.id} PayPal payment did not match the server total (${verification.reason}).`,
+      metadata: {
+        donationId: donation.id,
+        expectedMinor: verification.expectedMinor,
+        actualMinor: verification.actualMinor,
+        expectedCurrency: verification.expectedCurrency,
+        actualCurrency: verification.actualCurrency,
+        source
+      },
+      userId: donation.userId
+    });
+    return { settled: false, amountMismatch: true, reason: verification.reason, donation };
+  }
+  await donation.update({
+    status: 'paid',
+    source: 'paypal',
+    paypalOrderId: captureOrderId(capture) || donation.paypalOrderId,
+    paypalCaptureId: capture.id || null,
+    paidAt: new Date()
+  }, { transaction });
+  if (donation.campaignId) await recomputeCampaignProgress(donation.campaignId, transaction);
+  return { settled: true, donation };
 }
 
 function assertTwoDecimalCurrency(currency) {
@@ -171,6 +279,7 @@ function serializeOrder(order, { admin = false, refundApproval = null } = {}) {
     orderNumber: order.orderNumber,
     status: order.status,
     normalizedStatus: normalizeOrderStatus(order.status),
+    paymentProvider: order.paymentProvider || 'stripe',
     fulfillmentStatus: order.fulfillmentStatus,
     currency: order.currency,
     subtotal: order.subtotal,
@@ -208,6 +317,9 @@ function serializeOrder(order, { admin = false, refundApproval = null } = {}) {
       } : null,
       stripeCheckoutSessionId: order.stripeCheckoutSessionId,
       stripePaymentIntentId: order.stripePaymentIntentId,
+      paypalOrderId: order.paypalOrderId,
+      paypalCaptureId: order.paypalCaptureId,
+      paypalRefundId: order.paypalRefundId,
       refundApproval: serializeRefundApproval(refundApproval),
       events: (order.events || []).map((event) => ({
         id: event.id,
@@ -432,7 +544,7 @@ async function failPendingOrder(orderId, finalStatus = 'failed') {
   }
 }
 
-async function createPendingOrder({ userId, items, shippingAddress, customerEmail, digitalConsent = false, idempotencyKey = null, req = null }) {
+async function createPendingOrder({ userId, items, shippingAddress, customerEmail, digitalConsent = false, idempotencyKey = null, paymentProvider = 'stripe', req = null }) {
   const transaction = await sequelize.transaction();
   try {
     // One order line per version (book + format + language): the same book may
@@ -525,6 +637,7 @@ async function createPendingOrder({ userId, items, shippingAddress, customerEmai
     const order = await StoreOrder.create({
       userId,
       status: 'pending_payment',
+      paymentProvider,
       customerEmail: customerEmail || null,
       currency,
       subtotal: decimalFromMinor(subtotalMinor),
@@ -543,7 +656,7 @@ async function createPendingOrder({ userId, items, shippingAddress, customerEmai
     await order.update({ orderNumber: makeOrderNumber(order.id) }, { transaction });
     await recordOrderEvent(order, 'order_created', {
       toStatus: 'pending_payment',
-      message: 'Order created before Stripe Checkout.',
+      message: 'Order created before payment checkout.',
       metadata: { containsPrint, shippingMinor, totalMinor }
     }, transaction);
     const returnsSettings = await getReturnPolicy();
@@ -747,6 +860,180 @@ async function settleStoreOrder(session, status, transaction, { req = null, sour
     }, transaction);
   }
   return { settled: true, status: 'paid', order };
+}
+
+async function storeOrderForCapture(capture, transaction, { lock = false } = {}) {
+  const orderId = storeOrderIdFromCapture(capture);
+  if (orderId) {
+    return StoreOrder.findByPk(orderId, {
+      transaction,
+      ...(lock ? { lock: transaction.LOCK.UPDATE } : {})
+    });
+  }
+  // Only a capture created by the store checkout carries the prefix; any other
+  // capture is a donation and must never probe the store orders table.
+  return null;
+}
+
+async function settlePaypalStoreOrder(capture, { transaction, req = null, source = 'paypal' } = {}) {
+  const captureId = capture?.id || null;
+  const paypalOrderId = captureOrderId(capture);
+  const order = await storeOrderForCapture(capture, transaction, { lock: true });
+  if (!order) {
+    console.error('The store order for this PayPal capture was not found.');
+    return { settled: false, missing: true, order: null };
+  }
+  const fromStatus = normalizeOrderStatus(order.status);
+  if (['paid', 'fulfilled'].includes(fromStatus)) {
+    return { settled: false, alreadyPaid: true, order };
+  }
+  if (fromStatus !== 'pending_payment') return { settled: false, order };
+  if (capture?.status !== 'COMPLETED') return { settled: false, order };
+
+  const verification = captureMatchesOrder(capture, order);
+  if (!verification.matches) {
+    await order.update({
+      status: 'amount_mismatch',
+      paypalCaptureId: captureId
+    }, { transaction });
+    await recordOrderEvent(order, 'amount_mismatch', {
+      fromStatus,
+      toStatus: 'amount_mismatch',
+      message: verification.reason,
+      metadata: {
+        expected: verification.expectedMinor,
+        actual: verification.actualMinor,
+        expectedCurrency: verification.expectedCurrency,
+        actualCurrency: verification.actualCurrency,
+        source
+      }
+    }, transaction);
+    await logSecurityEvent(req || {}, {
+      type: 'payment_amount_mismatch',
+      severity: 'critical',
+      reason: `Order ${order.id} PayPal payment did not match the server total (${verification.reason}).`,
+      metadata: {
+        orderId: order.id,
+        expected: verification.expectedMinor,
+        actual: verification.actualMinor,
+        expectedCurrency: verification.expectedCurrency,
+        actualCurrency: verification.actualCurrency,
+        source
+      },
+      userId: order.userId
+    });
+    return { settled: false, amountMismatch: true, reason: verification.reason, order };
+  }
+
+  const paidMinor = verification.actualMinor;
+  await order.update({
+    status: 'paid',
+    paymentProvider: 'paypal',
+    paypalOrderId: paypalOrderId || order.paypalOrderId,
+    paypalCaptureId: captureId,
+    paidAmount: decimalFromMinor(paidMinor),
+    paidAt: new Date()
+  }, { transaction });
+  await recordOrderEvent(order, 'payment_paid', {
+    fromStatus,
+    toStatus: 'paid',
+    metadata: { source, amountMinor: paidMinor, currency: verification.actualCurrency }
+  }, transaction);
+
+  const items = await StoreOrderItem.findAll({
+    where: { orderId: order.id },
+    include: [{ model: Book, as: 'book', attributes: ['id', 'format'] }],
+    transaction
+  });
+  const itemFormat = (item) => item.formatSnapshot || item.book?.format;
+  const hasPrint = items.some((item) => itemFormat(item) === 'print');
+  for (const item of items) {
+    if (itemFormat(item) !== 'ebook') continue;
+    const entitlement = await Entitlement.findOne({
+      where: { orderItemId: item.id },
+      transaction
+    });
+    if (!entitlement) {
+      await Entitlement.create({
+        userId: order.userId,
+        orderItemId: item.id,
+        resourceType: 'book',
+        resourceId: item.bookId,
+        source: 'purchase',
+        startsAt: new Date(),
+        expiresAt: null,
+        downloadCount: 0,
+        downloadLimit: 1,
+        contentLanguage: item.language || null
+      }, { transaction });
+    }
+  }
+  await clearPurchasedCartItems(order.userId, items, transaction);
+  if (!hasPrint) {
+    await order.update({ fulfillmentStatus: 'delivered', status: 'fulfilled' }, { transaction });
+    await recordOrderEvent(order, 'fulfilled', {
+      fromStatus: 'paid',
+      toStatus: 'fulfilled',
+      message: 'Digital-only order fulfilled immediately.'
+    }, transaction);
+  }
+  return { settled: true, status: 'paid', order };
+}
+
+async function refundPaypalStoreOrder(order, refund, transaction) {
+  const fromStatus = normalizeOrderStatus(order.status);
+  if (!['paid', 'fulfilled', 'partially_refunded'].includes(fromStatus)) {
+    return { updated: false, order };
+  }
+  const full = refundIsFull(refund, order);
+  const nextStatus = full ? 'refunded' : 'partially_refunded';
+  await order.update({
+    status: nextStatus,
+    paypalRefundId: refund.id || order.paypalRefundId
+  }, { transaction });
+  await recordOrderEvent(order, full ? 'payment_refunded' : 'payment_partially_refunded', {
+    fromStatus,
+    toStatus: nextStatus,
+    metadata: {
+      refundId: refund.id || null,
+      amountMinor: captureAmount(refund).minor,
+      currency: captureAmount(refund).currency
+    }
+  }, transaction);
+  if (!full) return { updated: true, status: nextStatus, order };
+  const items = await StoreOrderItem.findAll({
+    where: { orderId: order.id },
+    attributes: ['id'],
+    transaction
+  });
+  if (items.length) {
+    await Entitlement.update({ revokedAt: new Date() }, {
+      where: { orderItemId: { [Op.in]: items.map((item) => item.id) }, revokedAt: null },
+      transaction
+    });
+  }
+  return { updated: true, status: nextStatus, order };
+}
+
+async function reconcileOrderWithPaypal(order, req = null) {
+  if (!order?.paypalOrderId) return { reconciled: false, reason: 'no_paypal_order' };
+  if (['paid', 'fulfilled', 'refunded', 'partially_refunded'].includes(normalizeOrderStatus(order.status))) {
+    return { reconciled: false, reason: 'already_settled' };
+  }
+  const { capture } = await paypal.captureOrder(order.paypalOrderId);
+  const transaction = await sequelize.transaction();
+  try {
+    const result = await settlePaypalStoreOrder(capture, {
+      transaction,
+      req,
+      source: 'reconciliation'
+    });
+    await transaction.commit();
+    return { reconciled: Boolean(result?.settled), ...result };
+  } catch (error) {
+    if (!transaction.finished) await transaction.rollback();
+    throw error;
+  }
 }
 
 function subscriptionDates(stripeSubscription, status) {
@@ -1358,19 +1645,186 @@ async function stripeWebhookHandler(req, res) {
       try {
         await action();
       } catch (error) {
-        console.error(`Échec de l’envoi de l’e-mail post-paiement (${description}) :`, error);
+        logError(`Échec de l’envoi de l’e-mail post-paiement (${description}) :`, error);
       }
     }
     return res.json({ received: true });
   } catch (error) {
     if (transaction && !transaction.finished) await transaction.rollback();
-    console.error('Échec du traitement du webhook Stripe :', error);
+    logError('Échec du traitement du webhook Stripe :', error);
     await StripeEvent.update({
       status: 'failed',
       error: String(error.message || 'Webhook processing failed.').slice(0, 5000),
       processedAt: new Date()
     }, { where: { stripeEventId: event.id } }).catch(() => {});
     return res.status(500).json({ message: 'Le webhook Stripe n’a pas pu être traité.' });
+  }
+}
+
+async function paypalWebhookHandler(req, res) {
+  if (!process.env.PAYPAL_WEBHOOK_ID) {
+    return res.status(503).json({ message: 'PayPal webhooks are not configured.', code: 'PAYPAL_WEBHOOK_NOT_CONFIGURED' });
+  }
+  if (!Buffer.isBuffer(req.body)) {
+    return res.status(400).json({ message: 'The PayPal webhook needs its raw request body.' });
+  }
+  let event;
+  try {
+    event = await paypal.verifyWebhook({ headers: req.headers, rawBody: req.body });
+  } catch (error) {
+    if (error.code === 'WEBHOOK_SIGNATURE_INVALID') {
+      await logSecurityEvent(req, {
+        type: 'paypal_webhook_signature_invalid',
+        severity: 'critical',
+        reason: 'PayPal webhook signature verification failed.'
+      });
+      return res.status(400).json({ message: 'PayPal webhook signature verification failed.' });
+    }
+    if (error.code === 'WEBHOOK_BODY_INVALID') {
+      return res.status(400).json({ message: error.message, code: 'WEBHOOK_BODY_INVALID' });
+    }
+    if (error.status === 503) {
+      return res.status(503).json({ message: 'PayPal payment processing is not configured.', code: 'PAYPAL_NOT_CONFIGURED' });
+    }
+    // A timeout or an unreachable PayPal API is temporary: answer 500 so
+    // PayPal retries the delivery, while only a proven bad signature is 400.
+    console.error('PayPal webhook signature check failed:', error.message);
+    return res.status(500).json({
+      message: 'The PayPal webhook could not be verified right now; PayPal may retry.',
+      code: 'PAYPAL_WEBHOOK_VERIFICATION_UNAVAILABLE'
+    });
+  }
+
+  const resource = event.resource || {};
+  const payloadSummary = {
+    eventId: event.id,
+    type: event.event_type,
+    resourceId: resource.id || null,
+    status: resource.status || null,
+    customId: resource.custom_id || null,
+    orderId: resource.supplementary_data?.related_ids?.order_id || null,
+    amount: resource.amount?.value ?? null,
+    currency: resource.amount?.currency_code || null
+  };
+  let transaction;
+  const postCommitActions = [];
+  try {
+    transaction = await sequelize.transaction();
+    const [paypalEvent, created] = await PaypalEvent.findOrCreate({
+      where: { paypalEventId: event.id },
+      defaults: {
+        paypalEventId: event.id,
+        type: event.event_type,
+        payloadSummary,
+        status: 'received',
+        receivedAt: new Date()
+      },
+      transaction
+    });
+    // A duplicate delivery of a processed event changes nothing; an event that
+    // failed earlier is retried instead of being silently dropped.
+    if (!created && ['processed', 'ignored'].includes(paypalEvent.status)) {
+      await transaction.rollback();
+      return res.json({ received: true, duplicate: true });
+    }
+
+    switch (event.event_type) {
+      case 'CHECKOUT.ORDER.APPROVED':
+        // Capture immediately on the server; CAPTURE.COMPLETED (or the browser
+        // return) finalises the donation or the book order.
+        await paypal.captureOrder(resource.id).catch((error) => {
+          console.error(`PayPal could not capture order ${resource.id}:`, error.message);
+        });
+        break;
+      case 'PAYMENT.CAPTURE.COMPLETED': {
+        const storeOrder = await storeOrderForCapture(resource, transaction);
+        if (storeOrder) {
+          const settled = await settlePaypalStoreOrder(resource, { transaction, req, source: 'webhook' });
+          if (settled.settled) {
+            postCommitActions.push(['order confirmation', () => sendOrderConfirmationEmail(settled.order.id)]);
+          }
+          break;
+        }
+        const settled = await markPaypalDonationPaid(resource, { transaction, req, source: 'webhook' });
+        if (settled.settled) {
+          const donationId = settled.donation.id;
+          postCommitActions.push(['donation receipt', () => sendDonationReceiptEmail(donationId)]);
+        }
+        break;
+      }
+      case 'PAYMENT.CAPTURE.DENIED': {
+        const storeOrder = await storeOrderForCapture(resource, transaction, { lock: true });
+        if (storeOrder && normalizeOrderStatus(storeOrder.status) === 'pending_payment') {
+          const fromStatus = normalizeOrderStatus(storeOrder.status);
+          await restoreOrderInventory(storeOrder.id, transaction);
+          await storeOrder.update({ status: 'failed', paypalCaptureId: resource.id || null }, { transaction });
+          await recordOrderEvent(storeOrder, 'payment_failed', {
+            fromStatus,
+            toStatus: 'failed',
+            metadata: { provider: 'paypal', captureId: resource.id || null }
+          }, transaction);
+          break;
+        }
+        const donation = await paypalDonationForCapture(resource, transaction);
+        if (donation && donation.status === 'pending') {
+          await donation.update({ status: 'failed', paypalCaptureId: resource.id || null }, { transaction });
+        }
+        break;
+      }
+      case 'PAYMENT.CAPTURE.REFUNDED': {
+        // A refund event carries the refund, not the capture: follow its
+        // "up" link (/captures/{id}) to attach it to the right order/donation.
+        const captureId = captureIdFromRefund(resource);
+        if (captureId) {
+          const storeOrder = await StoreOrder.findOne({
+            where: {
+              paypalCaptureId: captureId,
+              status: { [Op.in]: ['paid', 'fulfilled', 'partially_refunded'] }
+            },
+            transaction,
+            lock: transaction.LOCK.UPDATE
+          });
+          if (storeOrder) {
+            await refundPaypalStoreOrder(storeOrder, resource, transaction);
+            break;
+          }
+        }
+        let donation = await paypalDonationForCapture(resource, transaction);
+        if (!donation && captureId) {
+          donation = await Donation.findOne({
+            where: { paypalCaptureId: captureId },
+            transaction,
+            lock: transaction.LOCK.UPDATE
+          });
+        }
+        if (donation && donation.status === 'paid') {
+          await donation.update({ status: 'refunded' }, { transaction });
+          if (donation.campaignId) await recomputeCampaignProgress(donation.campaignId, transaction);
+        }
+        break;
+      }
+      default:
+        break;
+    }
+    await paypalEvent.update({ status: 'processed', processedAt: new Date() }, { transaction });
+    await transaction.commit();
+    for (const [description, action] of postCommitActions) {
+      try {
+        await action();
+      } catch (error) {
+        logError(`Échec de l’e-mail post-don PayPal (${description}) :`, error);
+      }
+    }
+    return res.json({ received: true });
+  } catch (error) {
+    if (transaction && !transaction.finished) await transaction.rollback();
+    logError('Échec du traitement du webhook PayPal :', error);
+    await PaypalEvent.update({
+      status: 'failed',
+      error: String(error.message || 'Webhook processing failed.').slice(0, 5000),
+      processedAt: new Date()
+    }, { where: { paypalEventId: event.id } }).catch(() => {});
+    return res.status(500).json({ message: 'The PayPal webhook could not be processed.' });
   }
 }
 
@@ -1489,10 +1943,21 @@ router.post('/payments/books/checkout', ...readers, validateBody(schemas.bookChe
   let reservation;
   let promoReservation;
   let stripe;
+  let customer = null;
   let session;
+  let paypalOrder;
+  const method = req.body.method || 'card';
   try {
-    stripe = createStripeClient();
-    const customer = await ensureStripeCustomer(req.user, stripe);
+    if (method === 'paypal' && String(req.body.promoCode || '').trim()) {
+      return res.status(422).json({
+        message: 'Promotion codes are only supported with card payments.',
+        code: 'PAYPAL_PROMO_UNSUPPORTED'
+      });
+    }
+    if (method === 'card') {
+      stripe = createStripeClient();
+      customer = await ensureStripeCustomer(req.user, stripe);
+    }
     const idempotencyKey = String(req.get('Idempotency-Key') || '').trim().slice(0, 120) || null;
     if (idempotencyKey) {
       const previous = await StoreOrder.findOne({
@@ -1500,11 +1965,33 @@ router.post('/payments/books/checkout', ...readers, validateBody(schemas.bookChe
         include: [{ model: StoreOrderItem, as: 'items' }]
       });
       if (previous) {
-        if (previous.stripeCheckoutSessionId && ['pending', 'pending_payment'].includes(previous.status)) {
+        const pending = ['pending', 'pending_payment'].includes(normalizeOrderStatus(previous.status));
+        if (pending && (previous.paymentProvider || 'stripe') === 'paypal' && previous.paypalOrderId) {
+          try {
+            const { approvalUrl } = await paypal.orderApprovalUrl(previous.paypalOrderId);
+            if (approvalUrl) {
+              return res.status(200).json({
+                orderId: previous.id,
+                orderNumber: previous.orderNumber,
+                checkoutUrl: approvalUrl,
+                paymentProvider: 'paypal',
+                idempotentReplay: true
+              });
+            }
+          } catch {
+            // Fall through to a normal conflict below.
+          }
+        } else if (pending && previous.stripeCheckoutSessionId && stripe) {
           try {
             const previousSession = await stripe.checkout.sessions.retrieve(previous.stripeCheckoutSessionId);
             if (previousSession.status === 'open' && previousSession.url) {
-              return res.status(200).json({ orderId: previous.id, orderNumber: previous.orderNumber, checkoutUrl: previousSession.url, idempotentReplay: true });
+              return res.status(200).json({
+                orderId: previous.id,
+                orderNumber: previous.orderNumber,
+                checkoutUrl: previousSession.url,
+                paymentProvider: previous.paymentProvider || 'stripe',
+                idempotentReplay: true
+              });
             }
           } catch {
             // Fall through to a normal conflict below.
@@ -1525,10 +2012,11 @@ router.post('/payments/books/checkout', ...readers, validateBody(schemas.bookChe
       customerEmail: req.user.email,
       digitalConsent: req.body.digitalConsent === true,
       idempotencyKey,
+      paymentProvider: method,
       req
     });
     const subtotalMinor = toMinorUnits(reservation.order.subtotal, reservation.order.currency);
-    promoReservation = await reservePromoCode({
+    promoReservation = method === 'card' ? await reservePromoCode({
       code: req.body.promoCode,
       userId: req.user.id,
       scope: 'book',
@@ -1536,7 +2024,7 @@ router.post('/payments/books/checkout', ...readers, validateBody(schemas.bookChe
       amountMinor: subtotalMinor,
       bookIds: reservation.orderItems.map(({ book }) => book.id),
       orderId: reservation.order.id
-    });
+    }) : null;
     let coupon;
     if (promoReservation) {
       // Stripe applies coupons to line items, not to shipping. Keep the
@@ -1582,6 +2070,28 @@ router.post('/payments/books/checkout', ...readers, validateBody(schemas.bookChe
         throw error;
       }
     }
+    const baseUrl = `${getClientAppUrl()}/${req.body.language}`;
+    if (method === 'paypal') {
+      paypalOrder = await paypal.createStoreOrder({
+        order: reservation.order,
+        title: `Order ${reservation.order.orderNumber || reservation.order.id}`,
+        returnUrl: `${baseUrl}/checkout/result?paypal=1&order_id=${reservation.order.id}`,
+        cancelUrl: `${baseUrl}/cart?checkout=cancelled`
+      });
+      await reservation.order.update({ paypalOrderId: paypalOrder.orderId, paymentProvider: 'paypal' });
+      await recordOrderEvent(reservation.order, 'paypal_order_created', {
+        fromStatus: 'pending_payment',
+        toStatus: 'pending_payment',
+        metadata: { paypalOrderId: paypalOrder.orderId, amountMinor: reservation.order.totalMinor, currency: reservation.order.currency }
+      });
+      await recordAudit(req, 'CREATE_STORE_CHECKOUT', 'StoreOrder', reservation.order.id, { provider: 'paypal' });
+      return res.status(201).json({
+        orderId: reservation.order.id,
+        orderNumber: reservation.order.orderNumber,
+        checkoutUrl: paypalOrder.approvalUrl,
+        paymentProvider: 'paypal'
+      });
+    }
     const lineItems = reservation.orderItems.map(({ book, quantity, currency, language, unitAmount, format }) => ({
       quantity,
       price_data: {
@@ -1595,7 +2105,6 @@ router.post('/payments/books/checkout', ...readers, validateBody(schemas.bookChe
         }
       }
     }));
-    const baseUrl = `${getClientAppUrl()}/${req.body.language}`;
     session = await stripe.checkout.sessions.create({
       mode: 'payment',
       customer,
@@ -1633,8 +2142,13 @@ router.post('/payments/books/checkout', ...readers, validateBody(schemas.bookChe
       toStatus: 'pending_payment',
       metadata: { sessionId: session.id, amountTotal: session.amount_total, currency: session.currency }
     });
-    await recordAudit(req, 'CREATE_STORE_CHECKOUT', 'StoreOrder', reservation.order.id);
-    res.status(201).json({ orderId: reservation.order.id, orderNumber: reservation.order.orderNumber, checkoutUrl: session.url });
+    await recordAudit(req, 'CREATE_STORE_CHECKOUT', 'StoreOrder', reservation.order.id, { provider: 'stripe' });
+    res.status(201).json({
+      orderId: reservation.order.id,
+      orderNumber: reservation.order.orderNumber,
+      checkoutUrl: session.url,
+      paymentProvider: 'stripe'
+    });
   } catch (error) {
     const cleanups = [];
     if (session && stripe && !['complete', 'expired'].includes(session.status)) {
@@ -1838,10 +2352,14 @@ router.post('/donations/checkout', ...readers, validateBody(schemas.donationChec
     if (req.body.tierId || !Number.isSafeInteger(amountMinor) || amountMinor < 100 || amountMinor > 99999999) {
       return res.status(422).json({ message: 'Enter a platform donation amount between 1 and 999999.99 EUR.', code: 'DONATION_AMOUNT_OUT_OF_RANGE' });
     }
-    const stripe = createStripeClient();
-    const customer = await ensureStripeCustomer(req.user, stripe);
+    const method = req.body.method || 'card';
+    if (req.body.recurring && method === 'paypal') {
+      return res.status(422).json({ message: 'Monthly donations use a card; PayPal is available for one-time donations.', code: 'PAYPAL_RECURRING_UNSUPPORTED' });
+    }
     const baseUrl = `${getClientAppUrl()}/${req.body.language}`;
     if (req.body.recurring) {
+      const stripe = createStripeClient();
+      const customer = await ensureStripeCustomer(req.user, stripe);
       recurringDonation = await RecurringDonation.create({
         campaignId: null,
         userId: req.user.id,
@@ -1873,9 +2391,22 @@ router.post('/donations/checkout', ...readers, validateBody(schemas.donationChec
       isAnonymous: req.body.isAnonymous === true,
       displayName: req.body.isAnonymous ? null : (req.body.displayName || `${req.user.firstName} ${req.user.lastName}`.trim()).slice(0, 120),
       message: req.body.message || null,
-      source: 'stripe',
+      source: method === 'paypal' ? 'paypal' : 'stripe',
       status: 'pending'
     });
+    if (method === 'paypal') {
+      const checkout = await paypal.createOrder({
+        donation,
+        title: 'Support Islamic Stories',
+        returnUrl: `${baseUrl}/checkout/result?paypal=1&donation_id=${donation.id}`,
+        cancelUrl: `${baseUrl}/donate?checkout=cancelled`
+      });
+      await donation.update({ paypalOrderId: checkout.orderId });
+      await recordAudit(req, 'CREATE_DONATION_CHECKOUT', 'Donation', donation.id, { provider: 'paypal' });
+      return res.status(201).json({ donationId: donation.id, checkoutUrl: checkout.approvalUrl, recurring: false });
+    }
+    const stripe = createStripeClient();
+    const customer = await ensureStripeCustomer(req.user, stripe);
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
       customer,
@@ -1932,9 +2463,13 @@ router.post('/donation-campaigns/:id/checkout', ...readers, validateBody(schemas
       return res.status(422).json({ message: 'Anonymous donations are disabled for this campaign.', code: 'ANONYMOUS_DISABLED' });
     }
     const unitAmount = resolved.cents;
-    const stripe = createStripeClient();
-    const customer = await ensureStripeCustomer(req.user, stripe);
+    const method = req.body.method || 'card';
+    if (req.body.recurring && method === 'paypal') {
+      return res.status(422).json({ message: 'Monthly donations use a card; PayPal is available for one-time donations.', code: 'PAYPAL_RECURRING_UNSUPPORTED' });
+    }
     if (req.body.recurring) {
+      const stripe = createStripeClient();
+      const customer = await ensureStripeCustomer(req.user, stripe);
       recurringDonation = await RecurringDonation.create({
         campaignId: campaign.id,
         userId: req.user.id,
@@ -1990,10 +2525,25 @@ router.post('/donation-campaigns/:id/checkout', ...readers, validateBody(schemas
       isAnonymous: req.body.isAnonymous === true,
       displayName: req.body.isAnonymous ? null : (req.body.displayName || `${req.user.firstName} ${req.user.lastName}`.trim()).slice(0, 120),
       message: req.body.message || null,
-      source: 'stripe',
+      source: method === 'paypal' ? 'paypal' : 'stripe',
       tierId: tier?.id || null,
       status: 'pending'
     });
+    if (method === 'paypal') {
+      const localizedCampaign = campaign.translations?.[req.body.language] || campaign.translations?.ar;
+      const baseUrl = `${getClientAppUrl()}/${req.body.language}`;
+      const checkout = await paypal.createOrder({
+        donation,
+        title: `Donation: ${localizedCampaign?.title || campaign.slug}`,
+        returnUrl: `${baseUrl}/checkout/result?paypal=1&donation_id=${donation.id}`,
+        cancelUrl: `${baseUrl}/donation-campaigns/${encodeURIComponent(campaign.slug)}?checkout=cancelled`
+      });
+      await donation.update({ paypalOrderId: checkout.orderId });
+      await recordAudit(req, 'CREATE_DONATION_CHECKOUT', 'Donation', donation.id, { campaignId: campaign.id, provider: 'paypal' });
+      return res.status(201).json({ donationId: donation.id, checkoutUrl: checkout.approvalUrl, amount: resolved.amount, unitsSponsored: resolved.units, recurring: false });
+    }
+    const stripe = createStripeClient();
+    const customer = await ensureStripeCustomer(req.user, stripe);
     let session;
     try {
       const localizedCampaign = campaign.translations?.[req.body.language] || campaign.translations?.ar;
@@ -2029,6 +2579,50 @@ router.post('/donation-campaigns/:id/checkout', ...readers, validateBody(schemas
       checkoutUrl: session.url,
       amount: resolved.amount,
       unitsSponsored: resolved.units
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/payments/donations/:id/status', ...readers, async (req, res, next) => {
+  try {
+    let donation = await Donation.findOne({
+      where: { id: parseId(req.params.id, 'Donation'), userId: req.user.id }
+    });
+    if (!donation) return res.status(404).json({ message: 'Donation not found.', code: 'DONATION_NOT_FOUND' });
+    if (donation.status === 'pending' && donation.source === 'paypal' && donation.paypalOrderId) {
+      try {
+        const { capture } = await paypal.captureOrder(donation.paypalOrderId);
+        const transaction = await sequelize.transaction();
+        let settled;
+        try {
+          settled = await markPaypalDonationPaid(capture, { transaction, req, source: 'return' });
+          await transaction.commit();
+        } catch (error) {
+          if (!transaction.finished) await transaction.rollback();
+          throw error;
+        }
+        if (settled.settled) {
+          await sendDonationReceiptEmail(donation.id).catch((error) => {
+            console.error(`Échec de l’envoi du reçu de don PayPal (${donation.id}) :`, error.message);
+          });
+        }
+      } catch (error) {
+        // Not approved yet or PayPal temporarily unavailable: the donation
+        // stays pending and the webhook (or the next poll) settles it.
+        console.error(`PayPal donation ${donation.id} reconciliation failed:`, error.message);
+      }
+      donation = await Donation.findByPk(donation.id);
+    }
+    res.set('Cache-Control', 'private, no-store');
+    res.json({
+      id: donation.id,
+      status: donation.status,
+      amount: donation.amount,
+      currency: donation.currency,
+      paidAt: donation.paidAt,
+      campaignId: donation.campaignId
     });
   } catch (error) {
     next(error);
@@ -2128,12 +2722,22 @@ router.get('/orders/:id/status', ...readers, async (req, res, next) => {
     let reconciliation = null;
     if (['pending', 'pending_payment', 'amount_mismatch'].includes(normalizeOrderStatus(order.status))) {
       try {
-        reconciliation = await reconcileOrderWithStripe(order, req);
+        reconciliation = (order.paymentProvider || 'stripe') === 'paypal'
+          ? await reconcileOrderWithPaypal(order, req)
+          : await reconcileOrderWithStripe(order, req);
       } catch (error) {
         console.error(`Order ${order.id} reconciliation failed:`, error.message);
-        reconciliation = { reconciled: false, reason: 'stripe_unavailable' };
+        reconciliation = {
+          reconciled: false,
+          reason: (order.paymentProvider || 'stripe') === 'paypal' ? 'paypal_unavailable' : 'stripe_unavailable'
+        };
       }
       order = await loadOrderForUser(orderId, req.user.id);
+      if (reconciliation?.settled && (order?.paymentProvider || 'stripe') === 'paypal') {
+        await sendOrderConfirmationEmail(orderId).catch((error) => {
+          console.error(`PayPal order confirmation email failed for order ${orderId}:`, error.message);
+        });
+      }
     }
     res.set('Cache-Control', 'private, no-store');
     res.json({
@@ -2297,7 +2901,9 @@ router.get('/admin/store-orders', ...admins, async (req, res, next) => {
         { orderNumber: { [Op.like]: q } },
         { customerEmail: { [Op.like]: q } },
         { stripeCheckoutSessionId: { [Op.like]: q } },
-        { stripePaymentIntentId: { [Op.like]: q } }
+        { stripePaymentIntentId: { [Op.like]: q } },
+        { paypalOrderId: { [Op.like]: q } },
+        { paypalCaptureId: { [Op.like]: q } }
       ];
     }
     const result = await StoreOrder.findAndCountAll({
@@ -2363,8 +2969,11 @@ router.post('/admin/store-orders/:id/sync', ...admins, async (req, res, next) =>
   try {
     const order = await StoreOrder.findByPk(parseId(req.params.id, 'Order'));
     if (!order) return res.status(404).json({ message: 'Store order not found.' });
-    const result = await reconcileOrderWithStripe(order, req);
-    await recordAudit(req, 'SYNC_STORE_ORDER_STRIPE', 'StoreOrder', order.id, { result: result.reason || result.status });
+    const provider = order.paymentProvider || 'stripe';
+    const result = provider === 'paypal'
+      ? await reconcileOrderWithPaypal(order, req)
+      : await reconcileOrderWithStripe(order, req);
+    await recordAudit(req, provider === 'paypal' ? 'SYNC_STORE_ORDER_PAYPAL' : 'SYNC_STORE_ORDER_STRIPE', 'StoreOrder', order.id, { result: result.reason || result.status });
     const fresh = await StoreOrder.findByPk(order.id, {
       include: [...orderItemsInclude(), { model: User, as: 'user', attributes: ['id', 'firstName', 'lastName', 'email'] }]
     });
@@ -2400,39 +3009,66 @@ const refundApprovalStore = {
   })
 };
 
-/** Stripe capture of a paid order; only reached below the threshold or after approval. */
+/** Refund a paid order through the provider that captured it. */
 async function executeStoreOrderRefund(order, { admin, req, refundApprovalId = null } = {}) {
   const fromStatus = normalizeOrderStatus(order.status);
   if (!['paid', 'fulfilled', 'partially_refunded'].includes(fromStatus)) {
-    throw apiError(409, 'Only paid orders can be refunded through Stripe.', 'ORDER_NOT_REFUNDABLE');
+    throw apiError(409, 'Only paid orders can be refunded.', 'ORDER_NOT_REFUNDABLE');
   }
-  if (!order.stripePaymentIntentId) {
-    throw apiError(409, 'This order has no Stripe payment intent.', 'STRIPE_PAYMENT_MISSING');
-  }
-  const stripe = createStripeClient();
-  const refund = await stripe.refunds.create({
-    payment_intent: order.stripePaymentIntentId,
-    reason: 'requested_by_customer',
-    metadata: {
-      orderId: String(order.id),
-      adminId: String(admin.id),
-      ...(refundApprovalId ? { refundApprovalId: String(refundApprovalId) } : {})
+  const provider = order.paymentProvider || 'stripe';
+  let refund;
+  if (provider === 'paypal') {
+    if (!order.paypalCaptureId) {
+      throw apiError(409, 'This order has no PayPal capture to refund.', 'PAYPAL_CAPTURE_MISSING');
     }
-  }, { idempotencyKey: `store-order-refund-${order.id}` });
+    const amountMinor = orderRefundableAmountMinor(order)
+      || toMinorUnits(order.total, String(order.currency).toUpperCase());
+    refund = await paypal.refundCapture({
+      captureId: order.paypalCaptureId,
+      amountMinor,
+      currency: order.currency,
+      note: `Refund for order ${order.orderNumber || order.id}`
+    });
+  } else {
+    if (!order.stripePaymentIntentId) {
+      throw apiError(409, 'This order has no Stripe payment intent.', 'STRIPE_PAYMENT_MISSING');
+    }
+    const stripe = createStripeClient();
+    refund = await stripe.refunds.create({
+      payment_intent: order.stripePaymentIntentId,
+      reason: 'requested_by_customer',
+      metadata: {
+        orderId: String(order.id),
+        adminId: String(admin.id),
+        ...(refundApprovalId ? { refundApprovalId: String(refundApprovalId) } : {})
+      }
+    }, { idempotencyKey: `store-order-refund-${order.id}` });
+  }
   const items = await StoreOrderItem.findAll({ where: { orderId: order.id }, attributes: ['id'] });
   if (items.length) {
     await Entitlement.update({ revokedAt: new Date() }, {
       where: { orderItemId: { [Op.in]: items.map((item) => item.id) }, revokedAt: null }
     });
   }
-  await order.update({ status: 'refunded', lastStripeSyncAt: new Date() });
+  await order.update({
+    status: 'refunded',
+    ...(provider === 'paypal'
+      ? { paypalRefundId: refund.id }
+      : { lastStripeSyncAt: new Date() })
+  });
   await recordOrderEvent(order, 'admin_refund', {
     fromStatus,
     toStatus: 'refunded',
-    metadata: { refundId: refund.id, adminId: admin.id, ...(refundApprovalId ? { refundApprovalId } : {}) }
+    metadata: {
+      refundId: refund.id,
+      provider,
+      adminId: admin.id,
+      ...(refundApprovalId ? { refundApprovalId } : {})
+    }
   });
   await recordAudit(req, 'REFUND_STORE_ORDER', 'StoreOrder', order.id, {
     refundId: refund.id,
+    provider,
     ...(refundApprovalId ? { refundApprovalId } : {})
   });
   return { id: order.id, status: 'refunded', refundId: refund.id };
@@ -2444,12 +3080,16 @@ router.post('/admin/store-orders/:id/refund', ...admins, async (req, res, next) 
     if (!order) return res.status(404).json({ message: 'Store order not found.' });
     const fromStatus = normalizeOrderStatus(order.status);
     if (!['paid', 'fulfilled', 'partially_refunded'].includes(fromStatus)) {
-      return res.status(409).json({ message: 'Only paid orders can be refunded through Stripe.', code: 'ORDER_NOT_REFUNDABLE' });
+      return res.status(409).json({ message: 'Only paid orders can be refunded.', code: 'ORDER_NOT_REFUNDABLE' });
     }
-    if (!order.stripePaymentIntentId) {
+    if ((order.paymentProvider || 'stripe') === 'paypal') {
+      if (!order.paypalCaptureId) {
+        return res.status(409).json({ message: 'This order has no PayPal capture to refund.', code: 'PAYPAL_CAPTURE_MISSING' });
+      }
+    } else if (!order.stripePaymentIntentId) {
       return res.status(409).json({ message: 'This order has no Stripe payment intent.', code: 'STRIPE_PAYMENT_MISSING' });
     }
-    // Four-eyes circuit: a large refund is only recorded here, never sent to Stripe.
+    // Four-eyes circuit: a large refund is only recorded here, never sent to the provider.
     const gate = await requestRefundApproval({
       store: refundApprovalStore,
       order,
@@ -2478,7 +3118,7 @@ router.post('/admin/store-orders/:id/refund', ...admins, async (req, res, next) 
   }
 });
 
-router.post('/admin/store-orders/:id/refund/approval', ...admins, async (req, res, next) => {
+router.post('/admin/store-orders/:id/refund/approval', ...admins, validateBody(schemas.refundApprovalSchema), async (req, res, next) => {
   try {
     const order = await StoreOrder.findByPk(parseId(req.params.id, 'Order'));
     if (!order) return res.status(404).json({ message: 'Store order not found.' });
@@ -2486,9 +3126,9 @@ router.post('/admin/store-orders/:id/refund/approval', ...admins, async (req, re
     if (!approval) {
       return res.status(404).json({ message: 'No refund is awaiting approval.', code: 'REFUND_APPROVAL_NOT_FOUND' });
     }
-    const decision = String(req.body?.decision || 'approve');
+    const decision = req.body.decision;
     if (decision === 'reject') {
-      const note = String(req.body?.note || '').trim() || null;
+      const note = req.body.note || null;
       const rejected = await rejectRefundApproval({ store: refundApprovalStore, approval, approver: req.user, note });
       await recordAudit(req, 'REJECT_STORE_ORDER_REFUND', 'StoreOrder', order.id, { approvalId: approval.id, note });
       return res.json({ ...rejected, refundId: null, approvalRequired: false });
@@ -2741,10 +3381,91 @@ router.post('/admin/subscriptions/:id/resume', ...admins, async (req, res, next)
 });
 
 async function reconcileStalePayments({ olderThanMinutes = 10 } = {}) {
-  if (!process.env.STRIPE_SECRET_KEY) return { skipped: 'stripe_not_configured', orders: 0, donations: 0 };
+  if (!process.env.STRIPE_SECRET_KEY && !paypal.configured()) {
+    return { skipped: 'payments_not_configured', orders: 0, donations: 0 };
+  }
   const cutoff = new Date(Date.now() - Math.max(1, Number(olderThanMinutes) || 10) * 60 * 1000);
-  const stripe = createStripeClient();
   const systemReq = { method: 'SYSTEM', originalUrl: '/jobs/reconcile-payments', ip: null };
+
+  // A PayPal return that never reached the browser and a webhook that was lost
+  // are recovered here: the server captures and verifies the payment itself.
+  let paypalDonationCount = 0;
+  let orderCount = 0;
+  if (paypal.configured()) {
+    const pendingPaypal = await Donation.findAll({
+      where: {
+        status: 'pending',
+        source: 'paypal',
+        paypalOrderId: { [Op.ne]: null },
+        createdAt: { [Op.lt]: cutoff }
+      },
+      order: [['createdAt', 'ASC']],
+      limit: 25
+    });
+    for (const donation of pendingPaypal) {
+      try {
+        const { capture } = await paypal.captureOrder(donation.paypalOrderId);
+        const transaction = await sequelize.transaction();
+        let settled;
+        try {
+          settled = await markPaypalDonationPaid(capture, { transaction, req: systemReq, source: 'reconciliation' });
+          await transaction.commit();
+        } catch (error) {
+          if (!transaction.finished) await transaction.rollback();
+          throw error;
+        }
+        if (settled.settled) {
+          paypalDonationCount += 1;
+          await sendDonationReceiptEmail(donation.id).catch((error) => {
+            console.error(`Scheduled PayPal receipt failed for donation ${donation.id}:`, error.message);
+          });
+        }
+      } catch (error) {
+        // An order the donor never approved is not an error worth retrying
+        // forever: after a day it is simply abandoned.
+        if (error.code === 'PAYPAL_ORDER_NOT_APPROVED' &&
+          Date.now() - new Date(donation.createdAt).getTime() > 24 * 60 * 60 * 1000) {
+          await Donation.update({ status: 'canceled' }, {
+            where: { id: donation.id, status: 'pending' }
+          }).catch(() => {});
+        }
+        console.error(`Scheduled reconciliation failed for PayPal donation ${donation.id}:`, error.message);
+      }
+    }
+
+    const pendingPaypalOrders = await StoreOrder.findAll({
+      where: {
+        status: { [Op.in]: ['pending', 'pending_payment'] },
+        paymentProvider: 'paypal',
+        paypalOrderId: { [Op.ne]: null },
+        createdAt: { [Op.lt]: cutoff }
+      },
+      order: [['createdAt', 'ASC']],
+      limit: 25
+    });
+    for (const order of pendingPaypalOrders) {
+      try {
+        const result = await reconcileOrderWithPaypal(order, systemReq);
+        if (result.reconciled) {
+          orderCount += 1;
+          await sendOrderConfirmationEmail(order.id).catch((error) => {
+            console.error(`Scheduled PayPal order receipt failed for order ${order.id}:`, error.message);
+          });
+        }
+      } catch (error) {
+        // An order the buyer never approved is abandoned after a day instead
+        // of being retried forever.
+        if (error.code === 'PAYPAL_ORDER_NOT_APPROVED' &&
+          Date.now() - new Date(order.createdAt).getTime() > 24 * 60 * 60 * 1000) {
+          await failPendingOrder(order.id, 'canceled').catch(() => {});
+        }
+        console.error(`Scheduled reconciliation failed for PayPal order ${order.id}:`, error.message);
+      }
+    }
+  }
+
+  if (!process.env.STRIPE_SECRET_KEY) return { orders: orderCount, donations: paypalDonationCount };
+  const stripe = createStripeClient();
   const orders = await StoreOrder.findAll({
     where: {
       status: { [Op.in]: ['pending', 'pending_payment'] },
@@ -2754,7 +3475,6 @@ async function reconcileStalePayments({ olderThanMinutes = 10 } = {}) {
     order: [['createdAt', 'ASC']],
     limit: 25
   });
-  let orderCount = 0;
   for (const order of orders) {
     try {
       const result = await reconcileOrderWithStripe(order, systemReq);
@@ -2809,12 +3529,13 @@ async function reconcileStalePayments({ olderThanMinutes = 10 } = {}) {
       console.error(`Scheduled reconciliation failed for donation ${donation.id}:`, error.message);
     }
   }
-  return { orders: orderCount, donations: donationCount };
+  return { orders: orderCount, donations: donationCount + paypalDonationCount };
 }
 
 module.exports = {
   router,
   stripeWebhookHandler,
+  paypalWebhookHandler,
   verifyStripeWebhookSignature,
   handleStripeEvent,
   settleStoreOrder,

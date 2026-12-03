@@ -105,6 +105,7 @@ app.use('/api/v1/admin/auth/login', authenticationRateLimit());
 
 const paymentRoutes = require('./routes/payments');
 app.post('/api/v1/payments/webhook', express.raw({ type: 'application/json' }), paymentRoutes.stripeWebhookHandler);
+app.post('/api/v1/payments/paypal/webhook', express.raw({ type: 'application/json' }), paymentRoutes.paypalWebhookHandler);
 
 app.use('/uploads/public', express.static(path.join(__dirname, 'public_uploads'), {
   maxAge: '30d',

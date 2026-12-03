@@ -49,14 +49,17 @@ const paths = {
   '/payments/webhook': {
     post: operation('Traiter un webhook Stripe signé', { publicAccess: true })
   },
+  '/payments/paypal/webhook': {
+    post: operation('Traiter un webhook PayPal signé', { publicAccess: true })
+  },
   '/payments/books/checkout': {
-    post: operation('Créer une session de paiement pour les livres', { body: true })
+    post: operation('Créer un paiement de livres (carte Stripe ou PayPal)', { body: true })
   },
   '/payments/subscriptions/checkout': {
     post: operation('Créer une session de paiement pour un abonnement', { body: true })
   },
   '/donation-campaigns/{id}/checkout': {
-    post: operation('Créer un don ponctuel ou mensuel via Stripe', { body: true, ids: ['id'] })
+    post: operation('Créer un don ponctuel (carte ou PayPal) ou mensuel via Stripe', { body: true, ids: ['id'] })
   },
   '/gift-codes/redeem': {
     post: operation('Activer un code cadeau d’abonnement', { body: true })
@@ -75,6 +78,9 @@ const paths = {
   },
   '/payments/session/{sessionId}': {
     get: operation('Consulter l’état d’un paiement du compte connecté', { params: [{ name: 'sessionId' }] })
+  },
+  '/payments/donations/{id}/status': {
+    get: operation('Consulter et confirmer le statut d’un don PayPal du compte connecté', { ids: ['id'] })
   },
   '/subscriptions/{id}/cancel': {
     post: operation('Annuler le renouvellement d’un abonnement', { ids: ['id'] })
@@ -121,6 +127,9 @@ const paths = {
   },
   '/admin/store-orders/{id}/fulfillment': {
     patch: operation('Mettre à jour la préparation et l’expédition d’une commande', { body: true, ids: ['id'] })
+  },
+  '/admin/store-orders/{id}/refund/approval': {
+    post: operation('Approuver ou refuser un remboursement de commande en attente', { body: true, ids: ['id'] })
   },
   '/admin/subscriptions/{id}': {
     patch: operation('Modifier un abonnement géré manuellement', { body: true, ids: ['id'] })

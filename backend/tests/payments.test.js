@@ -347,3 +347,115 @@ test('an unfinished subscription attempt never blocks a new payment', () => {
   assert.equal(blocking('canceled'), false);
   assert.deepEqual([...BLOCKING_SUBSCRIPTION_STATUSES].sort(), ['active', 'past_due', 'trialing']);
 });
+
+test('paypal donation migration adds references, the paypal source and the event table once', async () => {
+  const migration = require('../migrations/054-paypal-donations');
+  const tables = new Set(['donations']);
+  const columns = { donations: { id: {}, source: {} } };
+  const calls = [];
+  const queryInterface = {
+    showAllTables: async () => [...tables],
+    describeTable: async (table) => columns[table] || {},
+    showIndex: async (table) => calls
+      .filter((call) => call[0] === 'index' && call[1] === table)
+      .map((call) => ({ name: call[4] })),
+    changeColumn: async (table, column, definition) => {
+      calls.push(['change', table, column, definition.type.join('|')]);
+    },
+    addColumn: async (table, column) => {
+      calls.push(['add', table, column]);
+      columns[table][column] = {};
+    },
+    removeColumn: async (table, column) => {
+      calls.push(['remove', table, column]);
+      delete columns[table][column];
+    },
+    addIndex: async (table, fields, options) => {
+      calls.push(['index', table, fields.join('|'), options.unique === true, options.name]);
+    },
+    createTable: async (table) => {
+      calls.push(['create', table]);
+      tables.add(table);
+    },
+    dropTable: async (table) => {
+      calls.push(['drop', table]);
+      tables.delete(table);
+    }
+  };
+  const Sequelize = {
+    INTEGER: 'INTEGER', STRING: () => 'STRING', TEXT: 'TEXT', DATE: 'DATE',
+    JSON: 'JSON', ENUM: (...values) => values, fn: () => 'NOW'
+  };
+
+  await migration.up({ queryInterface, Sequelize });
+  assert.ok(columns.donations.paypalOrderId);
+  assert.ok(columns.donations.paypalCaptureId);
+  assert.ok(tables.has('paypal_events'));
+  const sourceChange = calls.find((call) => call[0] === 'change' && call[2] === 'source');
+  assert.ok(sourceChange[3].includes('paypal'), 'existing sources must accept paypal');
+  assert.deepEqual(
+    calls.filter((call) => call[0] === 'index' && call[3] === true).map((call) => [call[1], call[2]]),
+    [['donations', 'paypalOrderId'], ['donations', 'paypalCaptureId']]
+  );
+
+  // A second run on the same database must not duplicate anything.
+  await migration.up({ queryInterface, Sequelize });
+  assert.equal(calls.filter((call) => call[0] === 'add').length, 2);
+  assert.equal(calls.filter((call) => call[0] === 'create').length, 1);
+  assert.equal(calls.filter((call) => call[0] === 'index').length, 3, 'no index is added twice');
+
+  await migration.down({ queryInterface, Sequelize });
+  assert.equal(columns.donations.paypalOrderId, undefined);
+  assert.equal(columns.donations.paypalCaptureId, undefined);
+  assert.equal(tables.has('paypal_events'), false);
+});
+
+test('paypal book order migration adds provider and unique references once', async () => {
+  const migration = require('../migrations/057-paypal-store-orders');
+  const tables = new Set(['store_orders']);
+  const columns = { store_orders: { id: {} } };
+  const indexes = new Set();
+  const calls = [];
+  const queryInterface = {
+    showAllTables: async () => [...tables],
+    describeTable: async (table) => columns[table] || {},
+    showIndex: async (table) => [...indexes]
+      .filter((entry) => entry.table === table)
+      .map((entry) => ({ name: entry.name })),
+    addColumn: async (table, column) => {
+      calls.push(['add', table, column]);
+      columns[table][column] = {};
+    },
+    removeColumn: async (table, column) => {
+      calls.push(['remove', table, column]);
+      delete columns[table][column];
+    },
+    addIndex: async (table, fields, options) => {
+      calls.push(['index', table, fields.join('|'), options.unique === true, options.name]);
+      indexes.add({ table, name: options.name });
+    },
+    removeIndex: async (table, name) => {
+      calls.push(['unindex', table, name]);
+      indexes.delete([...indexes].find((entry) => entry.table === table && entry.name === name));
+    }
+  };
+  const Sequelize = { STRING: () => 'STRING', ENUM: (...values) => values };
+
+  await migration.up({ queryInterface, Sequelize });
+  assert.deepEqual(calls.filter((call) => call[0] === 'add').map((call) => call[2]), [
+    'paymentProvider', 'paypalOrderId', 'paypalCaptureId', 'paypalRefundId'
+  ]);
+  assert.deepEqual(calls.filter((call) => call[0] === 'index' && call[3] === true).map((call) => [call[1], call[2]]), [
+    ['store_orders', 'paypalOrderId'], ['store_orders', 'paypalCaptureId']
+  ]);
+
+  // A second run on the same database must not duplicate anything.
+  await migration.up({ queryInterface, Sequelize });
+  assert.equal(calls.filter((call) => call[0] === 'add').length, 4);
+  assert.equal(calls.filter((call) => call[0] === 'index').length, 2, 'no index is added twice');
+
+  await migration.down({ queryInterface, Sequelize });
+  assert.equal(columns.store_orders.paymentProvider, undefined);
+  assert.equal(columns.store_orders.paypalOrderId, undefined);
+  assert.equal(indexes.size, 0);
+});

@@ -22,6 +22,7 @@ const { campaignState, totalCost, toCents, fromCents } = require('../utils/donat
 const { paidDonations, recomputeCampaignProgress } = require('../utils/donationService');
 const { recordAudit } = require('../utils/audit');
 const { createStripeClient } = require('../utils/stripe');
+const paypal = require('../utils/paypal');
 const { slugFromLocalized } = require('../utils/slug');
 
 const admins = [authenticate, allowRoles('ADMIN', 'SUPER_ADMIN')];
@@ -526,7 +527,8 @@ router.get('/admin/money/donations', ...admins, async (req, res, next) => {
     if (req.query.q) {
       where[Op.or] = [
         { displayName: { [Op.like]: `%${String(req.query.q).trim()}%` } },
-        { stripeCheckoutSessionId: { [Op.like]: `%${String(req.query.q).trim()}%` } }
+        { stripeCheckoutSessionId: { [Op.like]: `%${String(req.query.q).trim()}%` } },
+        { paypalOrderId: { [Op.like]: `%${String(req.query.q).trim()}%` } }
       ];
     }
     const result = await Donation.findAndCountAll({
@@ -596,6 +598,17 @@ router.post('/admin/money/donations/:id/refund', ...admins, async (req, res, nex
       }
       const stripe = createStripeClient();
       await stripe.refunds.create({ payment_intent: donation.stripePaymentIntentId }, { idempotencyKey: `donation-refund-${donation.id}` });
+    }
+    if (donation.source === 'paypal') {
+      if (!donation.paypalCaptureId) {
+        return res.status(422).json({ message: 'This donation has no PayPal capture to refund.', code: 'DONATION_PAYMENT_MISSING' });
+      }
+      await paypal.refundCapture({
+        captureId: donation.paypalCaptureId,
+        amountMinor: toCents(donation.amount),
+        currency: donation.currency,
+        note: `Donation ${donation.id}`
+      });
     }
     await donation.update({ status: 'refunded' });
     if (donation.campaignId) await recomputeCampaignProgress(donation.campaignId);

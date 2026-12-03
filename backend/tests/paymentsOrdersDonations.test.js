@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const schemas = require('../middleware/storyValidation');
 const { expectedTotalMinor, paymentMatchesOrder, canTransition, normalizeOrderStatus } = require('../utils/orderState');
 const { campaignState, resolveDonationAmount, totalCost, toCents } = require('../utils/donations');
+const { captureMatchesDonation, captureDonationId, captureOrderId } = require('../utils/paypalDonations');
+const { amountValue: paypalAmountValue } = require('../utils/paypal');
 
 test('checkout rejects client-supplied prices and unknown fields', () => {
   const tampered = schemas.bookCheckoutSchema.safeParse({
@@ -154,4 +156,38 @@ test('unpaid checkout attempts are never visible to the reader', () => {
     assert.equal(isReaderVisibleOrderStatus(status), true, `${status} must stay listed`);
   }
   assert.ok(!READER_VISIBLE_ORDER_STATUSES.includes('pending_payment'));
+});
+
+test('donation checkout accepts card or paypal and defaults to card', () => {
+  assert.equal(schemas.donationCheckoutSchema.parse({ amount: 5 }).method, 'card');
+  assert.equal(schemas.donationCheckoutSchema.parse({ amount: 5, method: 'paypal' }).method, 'paypal');
+  assert.equal(schemas.donationCheckoutSchema.safeParse({ amount: 5, method: 'cheque' }).success, false);
+});
+
+test('paypal captures must match the server amount and currency before being paid', () => {
+  const donation = { id: 42, amount: '10.00', currency: 'EUR' };
+  const good = {
+    id: 'CAP-1', status: 'COMPLETED', custom_id: '42',
+    amount: { value: '10.00', currency_code: 'EUR' },
+    supplementary_data: { related_ids: { order_id: 'ORDER-1' } }
+  };
+  assert.equal(captureDonationId(good), 42);
+  assert.equal(captureOrderId(good), 'ORDER-1');
+  assert.equal(captureMatchesDonation(good, donation).matches, true);
+
+  const wrongAmount = { ...good, amount: { value: '0.01', currency_code: 'EUR' } };
+  const amountResult = captureMatchesDonation(wrongAmount, donation);
+  assert.equal(amountResult.matches, false);
+  assert.equal(amountResult.reason, 'amount_mismatch');
+
+  const wrongCurrency = { ...good, amount: { value: '10.00', currency_code: 'USD' } };
+  const currencyResult = captureMatchesDonation(wrongCurrency, donation);
+  assert.equal(currencyResult.matches, false);
+  assert.equal(currencyResult.reason, 'currency_mismatch');
+});
+
+test('paypal amounts are sent in major units, including zero-decimal currencies', () => {
+  assert.equal(paypalAmountValue(1000, 'EUR'), '10.00');
+  assert.equal(paypalAmountValue(1000, 'JPY'), '10');
+  assert.throws(() => paypalAmountValue(-1, 'EUR'), /invalid/i);
 });
