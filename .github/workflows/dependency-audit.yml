@@ -6,8 +6,8 @@ name: Audit des dépendances
 # - les avis de production échouent à partir de « high » ;
 # - les avis critiques, dépendances de développement incluses, échouent aussi.
 #
-# Les deux audits sont exécutés même si l'un échoue (continue-on-error), puis une
-# étape finale fait échouer le job : on voit toujours les deux résultats.
+# Les deux audits tournent dans la même étape : si l'un échoue, l'autre
+# s'exécute quand même et l'étape échoue. Les deux sorties restent visibles.
 
 on:
   push:
@@ -70,20 +70,17 @@ jobs:
 
       # --omit=dev : seules les dépendances servies en production comptent.
       # --audit-level=high : sort en code 1 pour high et critical uniquement.
-      - name: Auditer les dépendances de production
-        id: audit_prod
-        continue-on-error: true
-        working-directory: ${{ matrix.directory }}
-        run: npm audit --omit=dev --audit-level=high
-
       # Sans --omit=dev : inclut l'outillage. --audit-level=critical ne fait
       # échouer que sur les critiques (les hautes sont déjà couvertes en prod).
-      - name: Auditer les critiques, développement inclus
-        id: audit_critical
-        continue-on-error: true
+      - name: Auditer production et critiques (développement inclus)
         working-directory: ${{ matrix.directory }}
-        run: npm audit --audit-level=critical
-
-      - name: Échouer si un audit a échoué
-        if: steps.audit_prod.outcome == 'failure' || steps.audit_critical.outcome == 'failure'
-        run: exit 1
+        run: |
+          set +e
+          npm audit --omit=dev --audit-level=high
+          production_status=$?
+          npm audit --audit-level=critical
+          critical_status=$?
+          echo "audit production=${production_status} ; audit critique=${critical_status}"
+          if [ "$production_status" -ne 0 ] || [ "$critical_status" -ne 0 ]; then
+            exit 1
+          fi
