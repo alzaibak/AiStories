@@ -31,3 +31,6 @@ pnpm-debug.log*
 *.sln
 *.sw?
 backend/public_uploads/
+
+# Script local de vérification QA (force brute OTP), jamais versionné.
+backend/.tmp-crack.cjs
