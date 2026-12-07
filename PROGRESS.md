@@ -68,7 +68,7 @@ Legend: [x] done, [~] partial, [ ] todo, [!] blocked (missing credentials).
 
 - [x] Pure payment/order/cart/donation maths and schema tests (11 new).
 - [x] Webhook signature/idempotency tests in `stripe-webhook.test.js` (mocked; no Stripe fixtures or test DB).
-- [~] Tamper/IDOR schema tests; full HTTP tamper suite not written.
+- [x] Tamper/IDOR schema tests ; suite HTTP complète `npm run test:attack` : **37/37** le 7 décembre 2026 (injection `ownerId`/`userId`/`score` sur `/teams` refusée en 422, 20 avis simultanés → un seul avis en base).
 - [x] Stripe manual checklist written (`docs/stripe-manual-checklist.md`); not executed yet.
 
 ## Phase 7 — Security/report

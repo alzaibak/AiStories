@@ -1936,13 +1936,28 @@ router.post('/books/:id/reviews', authenticate, async (req, res, next) => {
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
       return res.status(400).json({ message: 'La note doit être comprise entre 1 et 5.' });
     }
-    const review = await StoryReview.create({
-      bookId,
-      userId: req.user.id,
-      title: String(req.body.title || '').slice(0, 255),
-      body: String(req.body.body || '').trim(),
-      rating,
-      status: 'pending'
+    // Même règle atomique que pour les histoires : la vérification et l'écriture
+    // partagent la transaction, sinon 20 requêtes simultanées créent 20 avis.
+    const review = await sequelize.transaction(async (transaction) => {
+      const existing = await StoryReview.findOne({
+        where: { bookId, userId: req.user.id },
+        transaction,
+        lock: transaction.LOCK.UPDATE
+      });
+      if (existing) {
+        const conflict = new Error('Vous avez déjà publié un avis sur ce livre.');
+        conflict.status = 409;
+        conflict.code = 'REVIEW_ALREADY_SUBMITTED';
+        throw conflict;
+      }
+      return StoryReview.create({
+        bookId,
+        userId: req.user.id,
+        title: String(req.body.title || '').slice(0, 255),
+        body: String(req.body.body || '').trim(),
+        rating,
+        status: 'pending'
+      }, { transaction });
     });
     res.status(201).json(review);
   } catch (error) {
@@ -2044,7 +2059,7 @@ router.post('/events/:id/entries', authenticate, validateBody(schemas.eventEntry
   }
 });
 
-router.post('/teams', authenticate, async (req, res, next) => {
+router.post('/teams', authenticate, validateBody(schemas.teamCreateSchema), async (req, res, next) => {
   const transaction = await sequelize.transaction();
   try {
     const name = String(req.body.name || '').trim();
@@ -2076,7 +2091,7 @@ router.post('/teams', authenticate, async (req, res, next) => {
   }
 });
 
-router.post('/teams/join', authenticate, async (req, res, next) => {
+router.post('/teams/join', authenticate, validateBody(schemas.teamJoinSchema), async (req, res, next) => {
   try {
     const inviteCode = String(req.body.inviteCode || '').trim();
     const displayName = String(req.body.displayName || req.user.firstName || '').trim().slice(0, 80);
