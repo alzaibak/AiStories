@@ -29,7 +29,9 @@ import {
   X
 } from 'lucide-react';
 import { api, ApiError } from '@/lib/api';
-import type { SiteLanguage } from '@/lib/localization';
+import { UploadProgress } from '@/components/content/UploadProgress';
+import { useAdminLanguage } from '@/hooks/useLanguage';
+import { SITE_LANGUAGES, type SiteLanguage } from '@/lib/localization';
 import { ImageCropper, type CropRequest } from './StoryImagesEditor';
 import { MysteryBoxCard, cardPalette, contrastRatio } from '@/components/mystery-box/MysteryBoxCard';
 import type { ActiveMysteryBox } from '@/hooks/useMysteryBox';
@@ -1019,6 +1021,32 @@ type AdminBoxItem = {
   estimatedValue?: string | number | null; imageUrl?: string | null; isHiddenBeforePurchase?: boolean;
   weightGrams?: number | null; itemStock?: number | null; sku?: string | null; sortOrder?: number;
 };
+type AdminShippingPayload = {
+  shippingFee?: string | number | null;
+  freeShippingThreshold?: string | number | null;
+  allowedCountries?: string[] | null;
+  feeByCountry?: Record<string, string | number> | null;
+  estimatedDeliveryMinDays?: string | number | null;
+  estimatedDeliveryMaxDays?: string | number | null;
+  carrier?: string | null;
+  shipsFrom?: string | null;
+  shippingStartDate?: string | null;
+  shippingNote?: string | null;
+  translations?: Record<string, { shippingNote?: string | null }> | null;
+};
+type AdminAppearancePayload = {
+  headerLabel?: string | null;
+  translations?: Record<string, { headerLabel?: string | null }> | null;
+  icon?: string | null;
+  colorFrom?: string | null;
+  colorTo?: string | null;
+  accentColor?: string | null;
+  animationStyle?: 'none' | 'shimmer' | 'pulse' | 'sparkle' | null;
+  showCountdownInHeader?: boolean | null;
+  almostSoldOutThreshold?: string | number | null;
+  bannerImage?: string | null;
+  seasonPatternStyle?: string | null;
+};
 type AdminBox = {
   id: number; slug: string; title: string; tagline?: string | null; seasonLabel?: string | null; status: BoxState;
   state: BoxState; startAt?: string | null; endAt?: string | null; timezone?: string | null; priority?: number;
@@ -1026,8 +1054,8 @@ type AdminBox = {
   currency: string; compareAtValue?: string | number | null; stockLimit?: number | null; stockSold?: number;
   stockReserved?: number; remainingStock?: number | null; perUserLimit?: number | null;
   revealMode?: 'hidden_until_purchase' | 'teaser' | 'full'; salesCount?: number; revenue?: string | number;
-  requiresShipping?: boolean; returnPolicy?: 'none' | 'standard'; translations?: Record<string, Partial<LanguageText>>; items?: AdminBoxItem[]; shipping?: Record<string, any> | null;
-  appearance?: Record<string, any> | null; digitalConsentText?: string | null; description?: string | null; termsText?: string | null;
+  requiresShipping?: boolean; returnPolicy?: 'none' | 'standard'; translations?: Record<string, Partial<LanguageText>>; items?: AdminBoxItem[]; shipping?: AdminShippingPayload | null;
+  appearance?: AdminAppearancePayload | null; digitalConsentText?: string | null; description?: string | null; termsText?: string | null;
   faq?: Array<{ question: string; answer: string }> | null;
   promoBlocks?: Array<{ type?: string; title?: Record<string, string> | string | null; body?: Record<string, string> | string | null; imageUrl?: string | null; imageAlt?: string | null }> | null;
 };
@@ -1100,11 +1128,6 @@ const editorSteps: Array<{ id: EditorTab; label: CopyKey; purpose: CopyKey; icon
   { id: 'details', label: 'tabDetails', purpose: 'purposeDetails', icon: ScrollText },
   { id: 'publish', label: 'tabPublish', purpose: 'purposePublish', icon: Rocket }
 ];
-
-function useAdminLanguage(): Language {
-  const { locale = 'ar' } = useParams();
-  return (['ar', 'en', 'fr'].includes(locale) ? locale : 'ar') as Language;
-}
 
 function useCopy(language: Language) {
   return (key: CopyKey) => copy[language][key] || copy.ar[key];
@@ -1212,7 +1235,7 @@ function ErrorBox({ children }: { children: ReactNode }) {
 
 function LanguageTabs({ language, onChange }: { language: Language; onChange: (language: Language) => void }) {
   return <div className="inline-flex rounded-xl border border-emerald-950/10 bg-[#f7f6f0] p-1">
-    {(['ar', 'en', 'fr'] as Language[]).map((code) => <button key={code} type="button" onClick={() => onChange(code)} className={`rounded-lg px-3 py-1.5 text-xs font-bold ${language === code ? 'bg-white text-emerald-950 shadow-sm' : 'text-slate-500'}`}>{code.toUpperCase()}</button>)}
+    {SITE_LANGUAGES.map((code) => <button key={code} type="button" onClick={() => onChange(code)} className={`rounded-lg px-3 py-1.5 text-xs font-bold ${language === code ? 'bg-white text-emerald-950 shadow-sm' : 'text-slate-500'}`}>{code.toUpperCase()}</button>)}
   </div>;
 }
 
@@ -1804,11 +1827,13 @@ function AppearanceTab({ form, update, itemValue, contentLanguage, setContentLan
   form: BoxForm; update: (patch: Partial<BoxForm>) => void; itemValue: number; contentLanguage: Language; setContentLanguage: (language: Language) => void;
   previewDark: boolean; setPreviewDark: (value: boolean) => void; previewMobile: boolean; setPreviewMobile: (value: boolean) => void; t: (key: CopyKey) => string;
 }) {
+  const { boxId } = useParams();
   const appearance = form.appearance;
   const setAppearance = (patch: Partial<AppearanceDraft>) => update({ appearance: { ...appearance, ...patch } });
   const imageInput = useRef<HTMLInputElement>(null);
   const [imageBusy, setImageBusy] = useState(false);
   const [imageError, setImageError] = useState('');
+  const [imageProgress, setImageProgress] = useState<number | null>(null);
   const [cropRequest, setCropRequest] = useState<CropRequest | null>(null);
 
   async function uploadImage(file: File | null) {
@@ -1823,13 +1848,18 @@ function AppearanceTab({ form, update, itemValue, contentLanguage, setContentLan
       return;
     }
     setImageBusy(true);
+    setImageProgress(0);
     try {
-      const uploaded = await api.uploadFile<{ url: string }>('/admin/content/images', file, { role: 'cover' });
+      const uploaded = await api.uploadImage<{ url: string }>('/admin/content/images', file, {
+        role: 'cover',
+        ...(boxId ? { entity: 'mystery-boxes', entityId: boxId } : {})
+      }, setImageProgress);
       if (!uploaded?.url) throw new Error(t('photoFormats'));
       setAppearance({ bannerImageUrl: uploaded.url });
     } catch (error) {
       setImageError(error instanceof Error ? error.message : t('photoFormats'));
     } finally {
+      setImageProgress(null);
       setImageBusy(false);
       if (imageInput.current) imageInput.current.value = '';
     }
@@ -1886,6 +1916,7 @@ function AppearanceTab({ form, update, itemValue, contentLanguage, setContentLan
             </div>
           </div>
           {imageError && <p role="alert" className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-800">{imageError}</p>}
+          {imageProgress !== null && <UploadProgress value={imageProgress} language={contentLanguage} />}
           {cropRequest && <ImageCropper
             request={cropRequest}
             language={contentLanguage}
@@ -1982,12 +2013,14 @@ function promoText(value: Record<string, string> | string | null | undefined, la
 function PromoEditor({ form, update, contentLanguage, t }: {
   form: BoxForm; update: (patch: Partial<BoxForm>) => void; contentLanguage: Language; t: (key: CopyKey) => string;
 }) {
+  const { boxId } = useParams();
   const promo = form.promo;
   // One file input per image block: a single shared ref made every upload land
   // in the last block of the list.
   const inputs = useRef<Record<string, HTMLInputElement | null>>({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState('');
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const patchBlock = (key: string, patch: Partial<PromoDraft>) =>
     update({ promo: promo.map((block) => block.key === key ? { ...block, ...patch } : block) });
   const move = (index: number, direction: -1 | 1) => {
@@ -2005,13 +2038,18 @@ function PromoEditor({ form, update, contentLanguage, t }: {
       return;
     }
     setBusyKey(key);
+    setUploadProgress(0);
     try {
-      const uploaded = await api.uploadFile<{ url: string }>('/admin/content/images', file, { role: 'cover' });
+      const uploaded = await api.uploadImage<{ url: string }>('/admin/content/images', file, {
+        role: 'cover',
+        ...(boxId ? { entity: 'mystery-boxes', entityId: boxId } : {})
+      }, setUploadProgress);
       if (!uploaded?.url) throw new Error(t('photoFormats'));
       patchBlock(key, { imageUrl: uploaded.url });
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : t('photoFormats'));
     } finally {
+      setUploadProgress(null);
       setBusyKey(null);
       const field = inputs.current[key];
       if (field) field.value = '';
@@ -2029,6 +2067,7 @@ function PromoEditor({ form, update, contentLanguage, t }: {
       </div>
     </div>
     {uploadError && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-2 text-xs font-bold text-red-700">{uploadError}</p>}
+    {uploadProgress !== null && <UploadProgress value={uploadProgress} language={contentLanguage} />}
     {promo.length === 0 && <p className="mt-3 text-xs text-slate-500">{t('promoEmpty')}</p>}
     <div className="mt-3 space-y-3">
       {promo.map((block, index) => (
@@ -2165,8 +2204,8 @@ function formFromBox(box: AdminBox, language: Language): BoxForm {
       faq: (code === 'ar' ? box.faq : translation.faq) || []
     };
   };
-  const shipping: Record<string, any> = box.shipping || {};
-  const appearance: Record<string, any> = box.appearance || {};
+  const shipping: AdminShippingPayload = box.shipping || {};
+  const appearance: AdminAppearancePayload = box.appearance || {};
   return {
     seasonLabel: box.seasonLabel || '',
     timezone,

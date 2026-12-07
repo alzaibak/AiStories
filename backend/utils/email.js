@@ -96,6 +96,13 @@ function composeTemplateMessage({ template, templateCode, language = 'fr', varia
   }
 
   const subject = fillTemplate(content.subject, safe).trim();
+  // A template that advertises a button must receive its URL: never send it
+  // button-less because a caller forgot the variable.
+  if (/\{\{\s*actionUrl\s*\}\}/.test(content.body) && !safe.actionUrl) {
+    const error = new Error(`The "${templateCode}" email template expects an action URL, but none was provided.`);
+    error.code = 'EMAIL_ACTION_URL_MISSING';
+    throw error;
+  }
   const copy = templateCopy(templateCode, language);
   const body = fillTemplate(content.body.replace(/\{\{\s*actionUrl\s*\}\}/g, ' '), safe).trim();
 

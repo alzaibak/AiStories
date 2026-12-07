@@ -23,6 +23,7 @@ const { priceForFormat, resolvePurchaseFormat, cartFormatFor } = require('../uti
 const { shippingMatrixForCountry } = require('../utils/bookShipping');
 const { computeMysteryBoxState, effectivePrice, isPhysicalItem, remainingStock } = require('../utils/mysteryBox');
 const { ACTIVE_PURCHASE_STATUSES } = require('../utils/mysteryBoxService');
+const paypal = require('../utils/paypal');
 
 const readers = [authenticate, allowRoles('READER')];
 const MAX_PHYSICAL_QUANTITY = Math.min(100, Math.max(1, Number(process.env.MAX_PHYSICAL_BOOKS_PER_ORDER || 20)));
@@ -227,6 +228,9 @@ async function cartDto(cart, userId, country = null) {
     shippingFees: shippingMatrix.fees,
     shippingCountry: shippingMatrix.country || null,
     shippingCountryAllowed: hasPrint ? shippingMatrix.allowed : true,
+    // The cart only offers PayPal when the server can actually create and
+    // capture an order; Stripe stays the default payment method.
+    paypalEnabled: paypal.configured(),
     currency,
     subtotalMinor,
     shippingMinor,

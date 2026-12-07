@@ -66,4 +66,37 @@ async function consumeDownloadToken(token, userId = null) {
   }
 }
 
-module.exports = { hashToken, createDownloadToken, consumeDownloadToken, TOKEN_TTL_SECONDS };
+/**
+ * Reads a token without using it.
+ *
+ * The download route checks that the PDF is still on disk before consuming the
+ * right: a file that disappeared must neither burn a single-use link nor debit
+ * a download. The real consumption re-validates everything under lock, so a
+ * race between the two calls stays safe.
+ */
+async function peekDownloadToken(token, userId = null) {
+  if (!token || typeof token !== 'string' || token.length < 20 || token.length > 200) return null;
+  const record = await DownloadToken.findOne({ where: { tokenHash: hashToken(token) } });
+  if (!record || (userId !== null && record.userId !== userId) || record.usedAt || record.expiresAt <= new Date()) {
+    return null;
+  }
+  const entitlement = await Entitlement.findOne({
+    where: { id: record.entitlementId, userId: record.userId, revokedAt: null }
+  });
+  if (!entitlement) return null;
+  if (entitlement.expiresAt && entitlement.expiresAt <= new Date()) return null;
+  const limit = entitlement.downloadLimit;
+  const used = Number(entitlement.downloadCount) || 0;
+  if (limit !== null && limit !== undefined && used >= Number(limit)) {
+    return { exhausted: true, entitlement };
+  }
+  return { entitlement, bookId: record.bookId, userId: record.userId };
+}
+
+module.exports = {
+  hashToken,
+  createDownloadToken,
+  consumeDownloadToken,
+  peekDownloadToken,
+  TOKEN_TTL_SECONDS
+};

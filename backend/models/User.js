@@ -82,6 +82,17 @@ const User = sequelize.define('User', {
         allowNull: false,
         defaultValue: 0
     },
+    // Colonnes de la migration 028 : sans elles, Sequelize ne les crée pas,
+    // ignore silencieusement leur écriture et échoue sur le SELECT des retours.
+    returnsBlocked: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false
+    },
+    returnsBlockedReason: {
+        type: DataTypes.STRING(500),
+        allowNull: true
+    },
     adminLoginFailedAttempts: {
         type: DataTypes.INTEGER,
         allowNull: false,

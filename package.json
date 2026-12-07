@@ -3,6 +3,11 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "packageManager": "npm@11.21.3",
+  "engines": {
+    "node": ">=22",
+    "npm": ">=11.10"
+  },
   "scripts": {
     "dev": "vite",
     "dev:admin": "vite --config vite.admin.config.ts",
@@ -15,6 +20,8 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@stripe/react-stripe-js": "^7.1.0",
+    "@stripe/stripe-js": "^10.4.0",
     "lucide-react": "^0.462.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

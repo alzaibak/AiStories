@@ -1,3 +1,5 @@
+const fetch = require('./support/localFetch');
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -123,6 +125,7 @@ test('ajouter deux fois la même langue est refusé sans toucher aux autres', as
 
   const cart = await jsonFetch('/cart', { token: readerToken });
   assert.equal(linesOf(cart.payload).length, 3);
+  assert.equal(typeof cart.payload.paypalEnabled, 'boolean');
 });
 
 test('changer une ligne vers une langue déjà présente est refusé', async () => {

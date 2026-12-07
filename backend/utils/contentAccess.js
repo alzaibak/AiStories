@@ -19,25 +19,6 @@ function guestCanReadPart(story, part) {
   return part.partNumber === 1 && Boolean(story.isFree || story.collection?.isFree);
 }
 
-async function findActiveEntitlement({ userId, storyId, partId, now, entitlementModel }) {
-  const entitlements = await entitlementModel.findAll({
-    where: {
-      userId,
-      revokedAt: null,
-      startsAt: { [Op.lte]: now },
-      [Op.or]: [
-        { resourceType: 'story', resourceId: storyId },
-        { resourceType: 'part', resourceId: partId }
-      ]
-    }
-  });
-  return entitlements.some((entitlement) =>
-    !entitlement.revokedAt &&
-    new Date(entitlement.startsAt) <= now &&
-    (!entitlement.expiresAt || new Date(entitlement.expiresAt) > now)
-  );
-}
-
 async function hasPremiumEntitlement(userId, now = new Date(), entitlementModel = Entitlement) {
   if (!userId) return false;
   const entitlements = await entitlementModel.findAll({
@@ -62,6 +43,81 @@ async function hasActiveSubscription(userId, now = new Date(), subscriptionModel
   return subscriptions.some((subscription) => subscriptionIsActive(subscription, now));
 }
 
+/**
+ * Charge en deux requêtes tout ce qui décide de l'accès d'un lecteur à une
+ * histoire : droits actifs (histoire, parties, premium) et abonnements. Le
+ * résultat se réutilise pour toutes les parties et vidéos d'une même réponse,
+ * au lieu d'interroger la base pour chacune (cf. docs/rapidite-serveur.md O1).
+ */
+async function loadAccessContext({
+  userId,
+  storyId,
+  partIds = [],
+  now = new Date(),
+  subscriptionModel = Subscription,
+  entitlementModel = Entitlement
+}) {
+  if (!userId) return null;
+  const [entitlements, subscriptions] = await Promise.all([
+    entitlementModel.findAll({
+      where: {
+        userId,
+        revokedAt: null,
+        startsAt: { [Op.lte]: now },
+        [Op.or]: [
+          { resourceType: 'story', resourceId: storyId },
+          { resourceType: 'part', resourceId: { [Op.in]: partIds.length ? partIds : [null] } },
+          { resourceType: 'premium' }
+        ]
+      }
+    }),
+    subscriptionModel.findAll({ where: { userId, status: { [Op.in]: subscriptionStatuses } } })
+  ]);
+  const active = entitlements.filter((entitlement) =>
+    !entitlement.revokedAt &&
+    new Date(entitlement.startsAt) <= now &&
+    (!entitlement.expiresAt || new Date(entitlement.expiresAt) > now)
+  );
+  return {
+    storyEntitled: active.some((entitlement) =>
+      entitlement.resourceType === 'story' && Number(entitlement.resourceId) === Number(storyId)),
+    entitledPartIds: new Set(
+      active.filter((entitlement) => entitlement.resourceType === 'part')
+        .map((entitlement) => Number(entitlement.resourceId))
+    ),
+    premium: active.some((entitlement) => entitlement.resourceType === 'premium'),
+    subscribed: subscriptions.some((subscription) => subscriptionIsActive(subscription, now))
+  };
+}
+
+/**
+ * Décision d'accès à une partie, calculée à partir d'un contexte déjà chargé.
+ * Mêmes règles, dans le même ordre, que `canAccessPart` : droit sur l'histoire
+ * ou la partie, accès anticipé, gratuité, abonnement ou droit premium.
+ */
+function evaluatePartAccess(context, { userId, role, story, part, now = new Date() }) {
+  if (privilegedRoles.has(role)) return true;
+
+  const entitled = Boolean(userId && context &&
+    (context.storyEntitled || context.entitledPartIds.has(Number(part.id))));
+  if (entitled) return true;
+
+  if (part.releaseAt && new Date(part.releaseAt) > now) {
+    if (!userId || !part.earlyAccessUntil || new Date(part.earlyAccessUntil) <= now) return false;
+    return Boolean(context && (context.subscribed || context.premium));
+  }
+
+  const free = Boolean(story.isFree || story.collection?.isFree || part.isFree);
+  if (!userId) return free && guestCanReadPart(story, part);
+  if (free) return true;
+
+  return Boolean(context && (context.subscribed || context.premium));
+}
+
+/**
+ * Accès d'un lecteur à une partie. Fournir `context` (voir `loadAccessContext`)
+ * évite une à trois requêtes par partie quand plusieurs sont évaluées d'un coup.
+ */
 async function canAccessPart({
   userId,
   role,
@@ -69,31 +125,15 @@ async function canAccessPart({
   part,
   now = new Date(),
   subscriptionModel = Subscription,
-  entitlementModel = Entitlement
+  entitlementModel = Entitlement,
+  context = null
 }) {
   if (privilegedRoles.has(role)) return true;
 
-  const hasEntitlement = userId && await findActiveEntitlement({
-    userId,
-    storyId: story.id,
-    partId: part.id,
-    now,
-    entitlementModel
-  });
-  if (hasEntitlement) return true;
-
-  if (part.releaseAt && new Date(part.releaseAt) > now) {
-    if (!userId || !part.earlyAccessUntil || new Date(part.earlyAccessUntil) <= now) return false;
-    return await hasActiveSubscription(userId, now, subscriptionModel) ||
-      await hasPremiumEntitlement(userId, now, entitlementModel);
-  }
-
-  const free = Boolean(story.isFree || story.collection?.isFree || part.isFree);
-  if (!userId) return free && guestCanReadPart(story, part);
-  if (free) return true;
-
-  return await hasActiveSubscription(userId, now, subscriptionModel) ||
-    await hasPremiumEntitlement(userId, now, entitlementModel);
+  const access = context || (userId
+    ? await loadAccessContext({ userId, storyId: story.id, partIds: [part.id], now, subscriptionModel, entitlementModel })
+    : null);
+  return evaluatePartAccess(access, { userId, role, story, part, now });
 }
 
 function hasDownloadQuota(entitlement) {
@@ -139,6 +179,8 @@ module.exports = {
   guestCanReadPart,
   hasActiveSubscription,
   hasPremiumEntitlement,
+  loadAccessContext,
+  evaluatePartAccess,
   canAccessPart,
   canAccessBook,
   hasDownloadQuota

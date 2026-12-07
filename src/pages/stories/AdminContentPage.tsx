@@ -3,8 +3,9 @@ import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-route
 import { useStoryAuth } from '@/contexts/StoryAuthContext';
 import { ApiError, api } from '@/lib/api';
 import { FormErrorSummary, LanguageErrorDot } from '@/lib/adminFormErrors';
-import { translateText, translateTree } from '@/lib/localization';
+import { SITE_LANGUAGES, translateText, translateTree } from '@/lib/localization';
 import { ImageCropper, StoryImagesEditor, emptyStoryImages, type CropRequest, type StoryImageValue } from './StoryImagesEditor';
+import { UploadProgress } from '@/components/content/UploadProgress';
 import { PartBlocksEditor, blocksForApi, blocksInvalid, plainContent, type PartBlock } from '@/components/content/PartBlocksEditor';
 
 type Language = 'ar' | 'en' | 'fr';
@@ -114,7 +115,7 @@ const bookFileLanguages: Array<{ code: BookFileLanguage; label: string }> = [
 ];
 
 type MediaUploadResponse = {
-  upload: { driver: 'local' | 's3'; url: string; fields: Record<string, string> };
+  upload: { driver: 'local'; url: string; fields: Record<string, string> };
   completeUrl: string;
 };
 
@@ -339,7 +340,7 @@ function storyImagesPayload(images: StoryImageValue) {
   };
 }
 
-function AdminImageField({ label, hint, value, alt, ratio, role, onChange, onAltChange, disabled = false }: {
+function AdminImageField({ label, hint, value, alt, ratio, role, onChange, onAltChange, disabled = false, entity, entityId }: {
   label: string;
   hint?: string;
   value: string;
@@ -349,6 +350,8 @@ function AdminImageField({ label, hint, value, alt, ratio, role, onChange, onAlt
   onChange: (value: string) => void;
   onAltChange: (value: LocalizedAlt) => void;
   disabled?: boolean;
+  entity?: string;
+  entityId?: number | string;
 }) {
   const { locale = 'ar' } = useParams();
   const input = useRef<HTMLInputElement>(null);
@@ -356,6 +359,7 @@ function AdminImageField({ label, hint, value, alt, ratio, role, onChange, onAlt
   const [error, setError] = useState('');
   const [altLanguage, setAltLanguage] = useState<Language>('ar');
   const [cropRequest, setCropRequest] = useState<CropRequest | null>(null);
+  const [progress, setProgress] = useState<number | null>(null);
   const ratioClass = ratio === '3:4' ? 'aspect-[3/4] max-w-[15rem]' : ratio === '1:1' ? 'aspect-square max-w-[18rem]' : 'aspect-video';
 
   async function upload(file: File | null) {
@@ -366,12 +370,17 @@ function AdminImageField({ label, hint, value, alt, ratio, role, onChange, onAlt
       return;
     }
     setBusy(true);
+    setProgress(0);
     try {
-      const uploaded = await api.uploadFile<{ url: string }>('/admin/content/images', file, { role });
+      const uploaded = await api.uploadImage<{ url: string }>('/admin/content/images', file, {
+        role,
+        ...(entity && entityId != null ? { entity, entityId: String(entityId) } : {})
+      }, setProgress);
       onChange(uploaded.url);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'تعذر رفع الصورة.');
     } finally {
+      setProgress(null);
       setBusy(false);
       if (input.current) input.current.value = '';
     }
@@ -396,6 +405,7 @@ function AdminImageField({ label, hint, value, alt, ratio, role, onChange, onAlt
       }} />
     </div>
     {error && <p role="alert" className="mt-2 rounded-lg bg-red-50 p-2 text-xs font-semibold text-red-700">{error}</p>}
+    {progress !== null && <UploadProgress value={progress} language={locale as Language} />}
     {cropRequest && <ImageCropper
       request={cropRequest}
       language={locale as Language}
@@ -714,17 +724,7 @@ export default function AdminContentPage() {
       language,
       depictionPolicyConfirmed: true
     });
-    if (upload.upload.driver === 'local') {
-      await api.uploadFile(upload.upload.url, file);
-    } else {
-      const formData = new FormData();
-      Object.entries(upload.upload.fields).forEach(([name, value]) => formData.append(name, value));
-      formData.append('file', file);
-      const response = await fetch(upload.upload.url, { method: 'POST', body: formData });
-      if (!response.ok) {
-        throw new Error(translateText('فشل رفع ملف PDF. تحقق من التخزين وحاول مرة أخرى.', locale as Language));
-      }
-    }
+    await api.uploadFile(upload.upload.url, file);
     await api.post(upload.completeUrl, {});
   }
 
@@ -1031,8 +1031,8 @@ export default function AdminContentPage() {
           <LanguageFields values={collectionTitle} onChange={(lang, value) => updateFields(setCollectionTitle, 'title', lang, value)} field="title" label="عنوان المجموعة" errors={errorsFor('collection')} />
           <LanguageFields values={collectionTitle} onChange={(lang, value) => updateFields(setCollectionTitle, 'description', lang, value)} field="description" label="الوصف" multiline errors={errorsFor('collection')} />
           <div className="grid gap-4 lg:grid-cols-2">
-            <AdminImageField label="غلاف المجموعة" hint="يستخدم في بطاقات المجموعات وشبكات التصفح (3:4)." value={collectionImages.coverImage} alt={collectionImages.coverAlt} ratio="3:4" role="cover" onChange={(value) => setCollectionImages((current) => ({ ...current, coverImage: value }))} onAltChange={(coverAlt) => setCollectionImages((current) => ({ ...current, coverAlt }))} disabled={busy} />
-            <AdminImageField label="بانر المجموعة" hint="يظهر أعلى صفحة المجموعة (16:9)." value={collectionImages.bannerImage} alt={collectionImages.bannerAlt} ratio="16:9" role="hero" onChange={(value) => setCollectionImages((current) => ({ ...current, bannerImage: value }))} onAltChange={(bannerAlt) => setCollectionImages((current) => ({ ...current, bannerAlt }))} disabled={busy} />
+            <AdminImageField label="غلاف المجموعة" hint="يستخدم في بطاقات المجموعات وشبكات التصفح (3:4)." value={collectionImages.coverImage} alt={collectionImages.coverAlt} ratio="3:4" role="cover" onChange={(value) => setCollectionImages((current) => ({ ...current, coverImage: value }))} onAltChange={(coverAlt) => setCollectionImages((current) => ({ ...current, coverAlt }))} entity="collections" entityId={collectionId} disabled={busy} />
+            <AdminImageField label="بانر المجموعة" hint="يظهر أعلى صفحة المجموعة (16:9)." value={collectionImages.bannerImage} alt={collectionImages.bannerAlt} ratio="16:9" role="hero" onChange={(value) => setCollectionImages((current) => ({ ...current, bannerImage: value }))} onAltChange={(bannerAlt) => setCollectionImages((current) => ({ ...current, bannerAlt }))} entity="collections" entityId={collectionId} disabled={busy} />
           </div>
           <button disabled={busy} className={submitClass}>{translateText(collectionId ? 'حفظ التعديلات' : 'إنشاء المجموعة', locale as Language)}</button>
         </form>
@@ -1089,6 +1089,8 @@ export default function AdminContentPage() {
               language={locale as Language}
               saveFormId="story-editor-form"
               saving={busy}
+              entity="stories"
+              entityId={storyId}
             />
             <p className="text-xs font-semibold text-amber-800">{copy.imagesAfterSave}</p>
           </section>
@@ -1258,7 +1260,7 @@ export default function AdminContentPage() {
                     <input type="date" value={partForm.expectedAt} onChange={(event) => setPartForm({ ...partForm, expectedAt: event.target.value })} className={inputClass} />
                   </label>
                   <div className="grid gap-3 md:grid-cols-3">
-                    {(['ar', 'en', 'fr'] as Language[]).map((lang) => (
+                    {SITE_LANGUAGES.map((lang) => (
                       <label key={lang} className="block text-sm font-semibold">
                         {lang === 'ar' ? 'تشويق عربي' : lang === 'en' ? 'Teaser (EN)' : 'Teaser (FR)'}
                         <textarea
@@ -1283,11 +1285,12 @@ export default function AdminContentPage() {
                   title={partText.ar.title}
                   readingMinutes={Number(partForm.estimatedReadingMinutes) || 5}
                   endingHook={partText.ar.endingHook}
+                  entityId={editingPartId ?? undefined}
                 />
                 <LanguageFields values={partText} activeLanguage={partLanguage} onActiveLanguageChange={setPartLanguage} onChange={(lang, value) => updateFields(setPartText, 'endingHook', lang, value)} field="endingHook" label="نهاية الجزء" multiline errors={errorsFor('part')} />
               </>
             )}
-            <AdminImageField label="صورة الجزء" hint="اختيارية، تظهر أعلى نص الجزء في القارئ (16:9)." value={partImage.illustrationImage} alt={partImage.illustrationAlt} ratio="16:9" role="hero" onChange={(value) => setPartImage((current) => ({ ...current, illustrationImage: value }))} onAltChange={(illustrationAlt) => setPartImage((current) => ({ ...current, illustrationAlt }))} disabled={busy} />
+            <AdminImageField label="صورة الجزء" hint="اختيارية، تظهر أعلى نص الجزء في القارئ (16:9)." value={partImage.illustrationImage} alt={partImage.illustrationAlt} ratio="16:9" role="hero" onChange={(value) => setPartImage((current) => ({ ...current, illustrationImage: value }))} onAltChange={(illustrationAlt) => setPartImage((current) => ({ ...current, illustrationAlt }))} entity="story-parts" entityId={editingPartId ?? undefined} disabled={busy} />
             <div className="grid gap-4 md:grid-cols-2">
               <label className="text-sm font-semibold">رقم الجزء<input required type="number" min="1" value={partForm.partNumber} onChange={(event) => setPartForm({ ...partForm, partNumber: event.target.value })} className={inputClass} />
                 {errorsFor('part').partNumber && <span className="mt-1 block text-xs text-red-700">{errorsFor('part').partNumber}</span>}
@@ -1412,7 +1415,7 @@ export default function AdminContentPage() {
           </div>
 
           <StorySectionHeader number={bookSectionNumber('cover')} title="غلاف الكتاب" hint="يظهر في المتجر وصفحة الكتاب. عند تركه فارغًا يُستخدم غلاف بديل أنيق." />
-          <AdminImageField label="غلاف الكتاب" hint="JPG أو PNG أو WebP، بحد أقصى 5 ميغابايت." value={bookForm.cover} alt={bookCoverAlt} ratio="3:4" role="cover" onChange={(value) => setBookForm({ ...bookForm, cover: value })} onAltChange={setBookCoverAlt} disabled={bookDraftLocked} />
+          <AdminImageField label="غلاف الكتاب" hint="JPG أو PNG أو WebP، بحد أقصى 5 ميغابايت." value={bookForm.cover} alt={bookCoverAlt} ratio="3:4" role="cover" onChange={(value) => setBookForm({ ...bookForm, cover: value })} onAltChange={setBookCoverAlt} entity="books" entityId={bookId} disabled={bookDraftLocked} />
           <FieldError errors={errorsFor('book')} field="cover" />
 
           {bookForm.availabilityMode !== 'digital_only' && <>

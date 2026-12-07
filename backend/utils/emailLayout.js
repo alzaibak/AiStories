@@ -93,6 +93,16 @@ const TEMPLATE_COPY = {
     fr: { title: 'Votre box est en route', action: 'Suivre ma livraison' },
     en: { title: 'Your box is on its way', action: 'Track my delivery' },
     ar: { title: 'صندوقك في الطريق', action: 'تتبع الشحنة' }
+  },
+  donation_failed: {
+    fr: { title: 'Votre don n’a pas abouti', action: 'Réessayer mon don' },
+    en: { title: 'Your donation was not completed', action: 'Try my donation again' },
+    ar: { title: 'لم يكتمل تبرعك', action: 'إعادة محاولة التبرع' }
+  },
+  campaign_completed: {
+    fr: { title: 'Campagne terminée', action: 'Voir la campagne' },
+    en: { title: 'Campaign completed', action: 'View the campaign' },
+    ar: { title: 'اكتملت الحملة', action: 'عرض الحملة' }
   }
 };
 

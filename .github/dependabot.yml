@@ -1,0 +1,63 @@
+# Mises à jour de dépendances — Dependabot
+#
+# Deux écosystèmes npm indépendants : le front/outillage à la racine et l'API
+# dans backend/. Les deux package-lock.json sont versionnés : Dependabot met à
+# jour le manifeste ET le verrou dans la même PR.
+#
+# Groupes : production et développement sont séparés pour qu'une PR de mise à
+# jour d'outillage ne soit jamais mélangée à une PR qui atteint le runtime.
+# Seuls les correctifs et mineures sont groupés : une montée majeure arrive dans
+# sa propre PR, à tester isolément (cf. docs/secrets-dependances.md §5).
+
+version: 2
+
+updates:
+  # --- Front public + portail admin (Vite, React, Tailwind, Vitest) ---
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Europe/Paris"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+      prefix-development: "deps-dev"
+      include: "scope"
+    groups:
+      production-dependencies:
+        dependency-type: "production"
+        update-types:
+          - "minor"
+          - "patch"
+      development-dependencies:
+        dependency-type: "development"
+        update-types:
+          - "minor"
+          - "patch"
+
+  # --- API (Express, Sequelize, Stripe, Nodemailer) ---
+  - package-ecosystem: "npm"
+    directory: "/backend"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Europe/Paris"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+      prefix-development: "deps-dev"
+      include: "scope"
+    groups:
+      production-dependencies:
+        dependency-type: "production"
+        update-types:
+          - "minor"
+          - "patch"
+      development-dependencies:
+        dependency-type: "development"
+        update-types:
+          - "minor"
+          - "patch"

@@ -16,6 +16,26 @@ test('les comptes portent les rôles et attributs de la plateforme', () => {
   assert.ok(models.User.rawAttributes.emailVerifiedAt);
   assert.ok(models.User.rawAttributes.organizationId);
   assert.deepEqual(models.User.rawAttributes.language.values, ['fr', 'en', 'ar']);
+  // Colonnes ajoutées par des migrations : si le modèle les ignore, Sequelize
+  // ne les lit pas et tout SELECT sur User part en 500 (cas users.returnsBlocked).
+  for (const column of [
+    'avatarUrl', // 029
+    'shippingAddress', // 041
+    'returnsBlocked', // 028
+    'returnsBlockedReason', // 028
+    'mustChangePassword', // 016
+    'tokenVersion', // 016
+    'adminLoginFailedAttempts', // 016
+    'adminLockedUntil', // 016
+    'emailPreferences', // 021
+    'twoFactorEnabled', // 001
+    'status' // 001
+  ]) {
+    assert.ok(models.User.rawAttributes[column], `User.${column} doit être déclaré dans le modèle`);
+  }
+  assert.equal(models.User.rawAttributes.returnsBlocked.allowNull, false);
+  assert.equal(models.User.rawAttributes.returnsBlocked.defaultValue, false);
+  assert.equal(models.User.rawAttributes.returnsBlockedReason.allowNull, true);
   assert.deepEqual(models.EmailAuthChallenge.rawAttributes.role.values, [
     'SUPER_ADMIN', 'ADMIN', 'EDITOR', 'REVIEWER', 'READER', 'BUYER', 'SELLER'
   ]);

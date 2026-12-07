@@ -35,10 +35,19 @@ Legend: [x] done, [~] partial, [ ] todo, [!] blocked (missing credentials).
 
 - [x] Admin order list includes every status, filters/search/pagination.
 - [x] Admin order detail DTO with timeline and entitlements.
-- [~] Admin order actions: sync, health, CSV/export; manual entitlement grant not exposed in UI.
+- [~] Admin order actions: sync, health, CSV/export; manual grant shipped on `/admin/orders` (grants missing lines, an active right shows as already granted and keeps its counters).
 - [x] Fix book creation validation (empty translations no longer fail).
 - [x] Book editor cover upload, alt text, weight/ISBN, preview key, private PDF.
 - [x] Public ebook page: no shipping text, cover fallback, cart/buy buttons.
+
+### Attribution manuelle d'un droit e-book (`/admin/orders`)
+
+- [x] Un droit actif est affiché comme déjà accordé : le bloc « منح حق تحميل يدوي » n'apparaît que pour les lignes e-book sans droit actif, et la note « déjà accordé » le remplace quand toutes les lignes sont pourvues.
+- [x] `POST /admin/store-orders/:id/entitlements/grant` répond `alreadyActive: true` sans `update`, sans audit et sans toucher `downloadCount`/`downloadLimit`/`startsAt` quand le droit est actif ; un droit révoqué, expiré, pas encore commencé ou absent est rouvert ou créé avec `downloadCount: 0`.
+- [x] Couvert automatiquement : règles pures dans `tests/grant-entitlement.test.js` (5) et route HTTP dans `tests/grant-entitlement-route.test.js` (3 : création d'une ligne payée sans droit, droit actif intact, droit révoqué rouvert sans seconde ligne).
+- [x] Suites de paiement ensemble (`paypal.e2e`, `paypal-books.e2e`, `payments`, `paymentsOrdersDonations`, `stripe-webhook`, les deux de grant) : 69/69 le 5 décembre 2026.
+- [x] Vérifié à la main le 5 décembre 2026 : backend réel et jeton SUPER_ADMIN sur `/fr/admin/orders` ; les commandes 6/5/4/3/1 affichent « déjà accordé », la commande 2 garde le bloc ; un grant HTTP sur la commande 1 renvoie `alreadyActive: true` avec `downloadCount` 1 intact en base ; le grant via le bloc sur la commande 2 crée le droit 12, compteur 0, avec audit `GRANT_ENTITLEMENT`.
+- [ ] Reste à vérifier à la main : un webhook Stripe réel déclenchant le grant sur une session payée, le rendu fr/ar/en du bloc et de la note, et la cohérence avec retours/remboursements.
 
 ## Phase 4 — Donations backend
 
@@ -46,7 +55,7 @@ Legend: [x] done, [~] partial, [ ] todo, [!] blocked (missing credentials).
 - [x] Server-computed tiers/custom amounts and target progress.
 - [x] Donation checkout and idempotent paid fulfillment.
 - [x] Refunds reduce progress; manual/admin, CSV and admin refund routes.
-- [~] Donation receipt exists; campaign-completion and failed-payment emails are partial.
+- [x] Donation receipt, failed-payment and campaign-completion e-mails (templates in `059`, sent after commit).
 - [~] Recurring lifecycle handled by invoice events; no end-to-end Stripe test run.
 
 ## Phase 5 — Donations UI
@@ -58,9 +67,9 @@ Legend: [x] done, [~] partial, [ ] todo, [!] blocked (missing credentials).
 ## Phase 6 — Tests
 
 - [x] Pure payment/order/cart/donation maths and schema tests (11 new).
-- [ ] Webhook signature/idempotency integration tests (need Stripe fixtures/test DB).
+- [x] Webhook signature/idempotency tests in `stripe-webhook.test.js` (mocked; no Stripe fixtures or test DB).
 - [~] Tamper/IDOR schema tests; full HTTP tamper suite not written.
-- [ ] Stripe manual checklist.
+- [x] Stripe manual checklist written (`docs/stripe-manual-checklist.md`); not executed yet.
 
 ## Phase 7 — Security/report
 
@@ -69,6 +78,12 @@ Legend: [x] done, [~] partial, [ ] todo, [!] blocked (missing credentials).
 - [x] SECURITY.md route matrix and tamper test list.
 - [x] README/env update, Stripe CLI instructions, migration 036 note.
 - [x] Final report.
+
+## Vérification
+
+- 5 décembre 2026 : `node --test tests/donation-emails.test.js tests/stripe-webhook.test.js tests/paymentsOrdersDonations.test.js` → 30/30.
+- 5 décembre 2026 : `node --test tests/paypal.e2e.test.js tests/paypal-books.e2e.test.js tests/payments.test.js tests/paymentsOrdersDonations.test.js tests/stripe-webhook.test.js tests/grant-entitlement.test.js tests/grant-entitlement-route.test.js` → 69/69 (attribution manuelle incluse).
+- Non exécuté : `stripe listen`, paiements réels, e-mails réels. Voir `docs/stripe-manual-checklist.md`.
 
 ## Assumptions
 

@@ -20,7 +20,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   api: { get: mocks.get, post: vi.fn(), put: vi.fn(), delete: vi.fn() }
 }));
 
-import { StoryDetailPage } from '@/pages/stories/StoryPlatform';
+import { StoryDetailPage } from '@/pages/stories/StoryPage';
 
 /** The server sends the reading-order status of every part; the page only renders it. */
 function storyWithStatuses(

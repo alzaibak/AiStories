@@ -2,6 +2,8 @@ const fs = require('fs');
 const path = require('path');
 const sequelize = require('./config/database');
 const Sequelize = require('sequelize');
+const { isTestDatabaseName } = require('./config/testDatabase');
+const { logError } = require('./utils/errorLogging');
 
 const migrationsDirectory = path.join(__dirname, 'migrations');
 
@@ -89,14 +91,29 @@ async function runMigrations(direction = 'up') {
 
 if (require.main === module) {
   const direction = process.argv[2] || 'up';
+  const target = sequelize.getDatabaseName();
   if (!['up', 'down'].includes(direction)) {
     console.error('Usage: node migrate.js [up|down]');
+    process.exitCode = 1;
+  } else if (
+    direction === 'down'
+    && isTestDatabaseName(target)
+    && process.env.MIGRATE_ALLOW_TEST_DOWN !== '1'
+  ) {
+    // Une base de test doit rester au dernier schéma : la suite complète lit
+    // les colonnes des modèles (voir tests/support/prepare-test-database.js).
+    // Reculer cette base la rendait rouge jusqu'à la migration suivante.
+    console.error(
+      `Restauration refusée : « ${target} » est une base de tests. ` +
+      'Elle doit rester au dernier schéma ; lancez « npm test » pour le vérifier. ' +
+      'Définissez MIGRATE_ALLOW_TEST_DOWN=1 pour reculer volontairement une base de test.'
+    );
     process.exitCode = 1;
   } else {
     runMigrations(direction)
       .then(() => sequelize.close())
       .catch(async (error) => {
-        console.error('Échec de la migration :', error);
+        logError('Échec de la migration :', error);
         await sequelize.close();
         process.exitCode = 1;
       });

@@ -1,4 +1,5 @@
 const { Op } = require('sequelize');
+const { logError } = require('../errorLogging');
 const {
   sequelize,
   StoreOrder,
@@ -566,7 +567,10 @@ async function createReturnRequest({ userId, payload, actor = null, now = new Da
   if (!reason) throw serviceError(400, 'Unknown return reason.', 'RETURN_REASON_INVALID');
   const photos = Array.isArray(payload.photos) ? payload.photos.filter((photo) => typeof photo === 'string' && photo.trim()).slice(0, 8) : [];
   const adminActor = actor && actor.id !== userId ? actor : null;
-  const sellerFault = reason.isSellerFault === true || (adminActor && payload.isSellerFault === true);
+  // `Boolean` est indispensable : `false || (null && ...)` vaut null, et la
+  // colonne NOT NULL refusait alors TOUTE demande déposée par un client (500).
+  const sellerFault = reason.isSellerFault === true ||
+    Boolean(adminActor && payload.isSellerFault === true);
   if (adminActor && String(payload.overrideReason || '').trim().length < 10) {
     throw serviceError(400, 'A written reason is required when an admin files a return for a customer.', 'RETURN_OVERRIDE_REASON_REQUIRED');
   }
@@ -707,7 +711,7 @@ async function createReturnRequest({ userId, payload, actor = null, now = new Da
       settings,
       language,
       extra: { actionUrl: returnUrl(request, language) }
-    }).catch((error) => console.error('Échec de l’e-mail de retour :', error));
+    }).catch((error) => logError('Échec de l’e-mail de retour :', error));
 
     return getReturnRequest(request.id, { admin: Boolean(adminActor) });
   } catch (error) {
@@ -784,7 +788,7 @@ async function approveReturn({ returnId, admin, settings = null }) {
     const user = await User.findByPk(request.userId);
     const language = tokenFor(user?.language);
     await notifyReturn({ code: 'return_approved', request, settings: activeSettings, language })
-      .catch((error) => console.error('Échec de l’e-mail de retour :', error));
+      .catch((error) => logError('Échec de l’e-mail de retour :', error));
     return getReturnRequest(returnId, { admin: true });
   } catch (error) {
     if (!transaction.finished) await transaction.rollback();
@@ -821,7 +825,7 @@ async function rejectReturn({ returnId, admin, reason, settings = null }) {
       settings: activeSettings,
       language: tokenFor(user?.language),
       extra: { reason: note }
-    }).catch((error) => console.error('Échec de l’e-mail de retour :', error));
+    }).catch((error) => logError('Échec de l’e-mail de retour :', error));
     return getReturnRequest(returnId, { admin: true });
   } catch (error) {
     if (!transaction.finished) await transaction.rollback();
@@ -880,7 +884,7 @@ async function markReceived({ returnId, admin, note = null, settings = null }) {
       request,
       settings: activeSettings,
       language: tokenFor(user?.language)
-    }).catch((error) => console.error('Échec de l’e-mail de retour :', error));
+    }).catch((error) => logError('Échec de l’e-mail de retour :', error));
     return getReturnRequest(returnId, { admin: true });
   } catch (error) {
     if (!transaction.finished) await transaction.rollback();
@@ -974,7 +978,7 @@ async function inspectReturn({ returnId, admin, result, notes, refundAmount = nu
         inspectionNotes: note,
         refundAmount: formatMoney(toMinor(request.refundAmount), request.currency, targetLanguage)
       }
-    }).catch((error) => console.error('Échec de l’e-mail de retour :', error));
+    }).catch((error) => logError('Échec de l’e-mail de retour :', error));
 
     if (result === 'accepted' && activeSettings.autoRefundAfterAcceptance) {
       try {
@@ -1148,7 +1152,7 @@ async function issueRefund({ returnId, admin, settings = null, language = null }
         refundAmount: formatMoney(toMinor(refundRow.amount), refreshed.currency, targetLanguage),
         bankDelay: activeSettings.refundDeadlineDays
       }
-    }).catch((error) => console.error('Échec de l’e-mail de retour :', error));
+    }).catch((error) => logError('Échec de l’e-mail de retour :', error));
   } catch (error) {
     if (!followUp.finished) await followUp.rollback();
     throw error;
@@ -1294,7 +1298,7 @@ async function processReturnDeadlines({ now = new Date(), settings = null } = {}
         request,
         settings: activeSettings,
         language
-      }).catch((error) => console.error('Échec de l’e-mail de retour :', error));
+      }).catch((error) => logError('Échec de l’e-mail de retour :', error));
       expired += 1;
       continue;
     }
@@ -1315,7 +1319,7 @@ async function processReturnDeadlines({ now = new Date(), settings = null } = {}
       settings: activeSettings,
       language,
       extra: { daysLeft: String(daysLeft) }
-    }).catch((error) => console.error('Échec de l’e-mail de retour :', error));
+    }).catch((error) => logError('Échec de l’e-mail de retour :', error));
     reminded += 1;
   }
   return { processed: candidates.length, expired, reminded };

@@ -11,19 +11,40 @@ vi.mock('@/contexts/StoryAuthContext', async (importOriginal) => {
   };
 });
 
-vi.mock('@/pages/stories/StoryPlatform', async () => {
+vi.mock('@/pages/stories/StoryPlatform', () => ({
+  BookGridSkeleton: () => <div aria-hidden="true" />,
+  HeroPanelSkeleton: () => <div aria-hidden="true" />,
+  StoryGridSkeleton: () => <div aria-hidden="true" />,
+  StoryDetailSkeleton: () => <div aria-hidden="true" />,
+  PanelSkeleton: () => <div aria-hidden="true" />,
+  SiteLayout: ({ children }: { children: ReactNode }) => <>{children}</>,
+  SiteShell: ({ children }: { children: ReactNode }) => <>{children}</>,
+  Container: ({ children }: { children: ReactNode }) => <>{children}</>,
+  AdminLoginPage: () => <div>admin-login-view</div>,
+  AdminStoreOrdersPage: () => <div>admin-orders-view</div>,
+  AdminSubscriptionsPage: () => <div>admin-subscriptions-view</div>
+}));
+vi.mock('@/pages/stories/HomePage', () => ({ LandingPage: () => <div>home-view</div> }));
+vi.mock('@/pages/stories/StoriesPages', () => ({
+  StoriesPage: () => <div>stories-view</div>,
+  CollectionDetailPage: () => <div>collection-view</div>
+}));
+vi.mock('@/pages/stories/StoryPage', () => ({ StoryDetailPage: () => <div>story-view</div> }));
+vi.mock('@/pages/stories/ReaderPage', () => ({ ReaderPage: () => <div>reader-view</div> }));
+vi.mock('@/pages/stories/BooksPages', () => ({
+  BooksPage: () => <div>books-view</div>,
+  BookDetailPage: () => <div>book-view</div>
+}));
+vi.mock('@/pages/stories/DonationPages', () => ({
+  DonationsPage: () => <div>donations-view</div>,
+  DonationCampaignPage: () => <div>donation-campaign-view</div>
+}));
+vi.mock('@/pages/stories/EventsPage', () => ({ EventsPage: () => <div>events-view</div> }));
+vi.mock('@/pages/stories/CartPage', () => ({ CartPage: () => <div>cart-view</div> }));
+vi.mock('@/pages/stories/ReaderAuthPages', async () => {
   const { useState } = await import('react');
   const { Link } = await import('react-router-dom');
   return {
-    LandingPage: () => <div>home-view</div>,
-    StoriesPage: () => <div>stories-view</div>,
-    CollectionDetailPage: () => <div>collection-view</div>,
-    StoryDetailPage: () => <div>story-view</div>,
-    ReaderPage: () => <div>reader-view</div>,
-    BooksPage: () => <div>books-view</div>,
-    BookDetailPage: () => <div>book-view</div>,
-    DonationsPage: () => <div>donations-view</div>,
-    EventsPage: () => <div>events-view</div>,
     ReaderAuthPage: ({ mode }: { mode: string }) => {
       const [email, setEmail] = useState('');
       return <div>
@@ -31,21 +52,23 @@ vi.mock('@/pages/stories/StoryPlatform', async () => {
         <input aria-label="auth-email" value={email} onChange={(event) => setEmail(event.target.value)} />
         <Link to={mode === 'login' ? '/ar/register' : '/ar/login'}>switch-auth-mode</Link>
       </div>;
-    },
-    AdminLoginPage: () => <div>admin-login-view</div>,
-    AdminStoreOrdersPage: () => <div>admin-orders-view</div>,
-    AdminSubscriptionsPage: () => <div>admin-subscriptions-view</div>,
-    StoryRequestPage: () => <div>story-request-view</div>,
-    MembershipPage: () => <div>membership-view</div>,
-    PricingPage: () => <div>pricing-view</div>,
-    CartPage: () => <div>cart-view</div>,
-    OrderThankYouPage: () => <div>order-thank-you-view</div>,
-    DonationCampaignPage: () => <div>donation-campaign-view</div>,
-    CheckoutResultPage: () => <div>checkout-result-view</div>,
-    ReturnsPolicyRoute: () => <div>returns-policy-view</div>,
-    PolicyPage: ({ kind }: { kind: string }) => <div>policy-{kind}</div>
+    }
   };
 });
+vi.mock('@/pages/stories/PricingPages', () => ({
+  PricingPage: () => <div>pricing-view</div>,
+  StoryRequestPage: () => <div>story-request-view</div>
+}));
+vi.mock('@/pages/stories/PolicyPages', () => ({
+  PolicyPage: ({ kind }: { kind: string }) => <div>policy-{kind}</div>
+}));
+vi.mock('@/pages/stories/ReturnsPolicyPage', () => ({
+  ReturnsPolicyRoute: () => <div>returns-policy-view</div>
+}));
+vi.mock('@/pages/stories/CheckoutPages', () => ({
+  CheckoutResultPage: () => <div>checkout-result-view</div>,
+  OrderThankYouPage: () => <div>order-thank-you-view</div>
+}));
 vi.mock('@/pages/stories/ProfilePage', () => ({
   default: () => <div>account-view</div>,
   ReturnTrackingPage: () => <div>return-tracking-view</div>
@@ -149,7 +172,8 @@ describe('routes de la plateforme de récits', () => {
     await renderAt('/en/account');
     expect(container?.textContent).toContain('account-view');
     await renderAt('/ar/membership');
-    expect(container?.textContent).toContain('membership-view');
+    expect(window.location.pathname).toBe('/ar/pricing');
+    expect(container?.textContent).toContain('pricing-view');
     await renderAt('/fr/pricing');
     expect(container?.textContent).toContain('pricing-view');
     await renderAt('/fr/policy/sources');

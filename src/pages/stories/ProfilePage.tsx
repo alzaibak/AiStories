@@ -7,14 +7,15 @@ import {
 import { useStoryAuth } from '@/contexts/StoryAuthContext';
 import { useSiteTheme } from '@/contexts/SiteThemeContext';
 import { ApiError, api } from '@/lib/api';
-import { translateText, type SiteLanguage } from '@/lib/localization';
+import { SITE_LANGUAGES, isSiteLanguage, translateText, type SiteLanguage } from '@/lib/localization';
 import { useSubscriptionCheckout } from '@/hooks/useSubscriptionCheckout';
 import {
   BadgeCircle, BadgeCelebration, BadgeDetailModal, categoryLabel, tierLabel,
   type BadgeView
 } from '@/components/badges/BadgeCircle';
+import { useReturnPolicy } from '@/hooks/useReturnPolicy';
+import { PageHeader } from '@/components/ui/PageHeader';
 import { SiteLayout } from './StoryPlatform';
-import { useReturnPolicy } from './ReturnsPolicyPage';
 
 type BadgeItem = BadgeView & {
   code: string;
@@ -275,7 +276,7 @@ function LevelRing({ summary, language }: { summary: Summary; language: SiteLang
 
 export function ProfilePage() {
   const { locale = 'ar' } = useParams();
-  const language = (['ar', 'en', 'fr'].includes(locale) ? locale : 'ar') as SiteLanguage;
+  const language = isSiteLanguage(locale) ? locale : 'ar';
   const t = useCallback((text: string) => translateText(text, language), [language]);
   const { user, isLoading, logout, refreshUser } = useStoryAuth();
   const { theme, setTheme } = useSiteTheme();
@@ -701,6 +702,10 @@ export function ProfilePage() {
   return (
     <SiteLayout>
       <main className="mx-auto max-w-5xl space-y-6 px-4 pb-16 pt-8">
+        <PageHeader
+          title={t('حسابي')}
+          subtitle={t('قصصك ومشترياتك واشتراكك في مكان واحد.')}
+        />
         {error && (
           <div role="alert" className="rounded-xl border border-danger bg-danger-soft p-4 text-sm text-danger">
             {error}
@@ -1466,7 +1471,7 @@ export function ProfilePage() {
                       <div>
                         <p className="text-sm font-semibold text-ink">{t('اللغة')}</p>
                         <div className="mt-2 flex gap-2">
-                          {(['ar', 'en', 'fr'] as const).map((code) => (
+                          {SITE_LANGUAGES.map((code) => (
                             <Link
                               key={code}
                               to={`/${code}/account`}
@@ -1721,7 +1726,7 @@ function trackingIndex(status: string) {
 
 export function ReturnTrackingPage() {
   const { locale = 'ar', returnId = '' } = useParams();
-  const language = (['ar', 'en', 'fr'].includes(locale) ? locale : 'ar') as SiteLanguage;
+  const language = isSiteLanguage(locale) ? locale : 'ar';
   const t = useCallback((text: string) => translateText(text, language), [language]);
   const { policy } = useReturnPolicy(language);
   const [record, setRecord] = useState<MyReturnDetail | null>(null);

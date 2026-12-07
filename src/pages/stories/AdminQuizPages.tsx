@@ -11,7 +11,7 @@ import {
   useAdminFormErrors,
   useUnsavedChanges
 } from '@/lib/adminFormErrors';
-import { translateText, type SiteLanguage } from '@/lib/localization';
+import { SITE_LANGUAGES, translateText, type SiteLanguage } from '@/lib/localization';
 
 type Language = SiteLanguage;
 type Localized = Record<Language, string>;
@@ -54,7 +54,7 @@ type QuizRecord = {
 type QuizStats = { attempts: number; averageScore: number | null; passRate: number | null; hardestQuestions: Array<{ questionId: number; text: string; attempts: number; correctRate: number | null }> };
 type QuizListResponse = { items: QuizRecord[]; total: number; page: number; limit: number };
 
-const languages: Language[] = ['ar', 'en', 'fr'];
+const languages: Language[] = SITE_LANGUAGES;
 const languageNames: Record<Language, string> = { ar: 'العربية', en: 'English', fr: 'Français' };
 const emptyLocalized = (): Localized => ({ ar: '', en: '', fr: '' });
 const emptyQuestion = (sortOrder: number): QuizQuestion => ({

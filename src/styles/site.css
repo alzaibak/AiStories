@@ -11,9 +11,9 @@
   /* Structure, type and motion only: every colour lives in the theme blocks. */
 
   /* --- Typography --------------------------------------------------------- */
-  --font-ui: 'IBM Plex Sans Arabic', 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-display: 'Reem Kufi', 'IBM Plex Sans Arabic', serif;
-  --font-reading: 'Source Serif 4', 'Amiri', Georgia, 'Times New Roman', serif;
+  --font-ui: 'IBM Plex Sans Arabic', 'IBM Plex Sans Arabic Fallback', 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: 'Reem Kufi', 'IBM Plex Sans Arabic', 'IBM Plex Sans Arabic Fallback', serif;
+  --font-reading: 'Source Serif 4', 'Source Serif 4 Fallback', 'Amiri', Georgia, 'Times New Roman', serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Page title 48–56, section title 24, card title 17–19, body 18–20, small 13–14. */
@@ -74,7 +74,7 @@
 
 html[lang='ar'] .site-root,
 .site-root[lang='ar'] {
-  --font-display: 'Reem Kufi', 'IBM Plex Sans Arabic', serif;
+  --font-display: 'Reem Kufi', 'IBM Plex Sans Arabic', 'IBM Plex Sans Arabic Fallback', serif;
   --font-reading: 'Amiri', 'Source Serif 4', Georgia, serif;
   --leading-reading: 2;
   --tracking-ui: 0;
@@ -85,11 +85,11 @@ html[lang='en'] .site-root,
 html[lang='fr'] .site-root,
 .site-root[lang='en'],
 .site-root[lang='fr'] {
-  --font-display: 'Source Serif 4', Georgia, 'Times New Roman', serif;
+  --font-display: 'Source Serif 4', 'Source Serif 4 Fallback', Georgia, 'Times New Roman', serif;
 }
 html[lang='en'] .font-display,
 html[lang='fr'] .font-display {
-  font-family: 'Source Serif 4', Georgia, 'Times New Roman', serif;
+  font-family: 'Source Serif 4', 'Source Serif 4 Fallback', Georgia, 'Times New Roman', serif;
   letter-spacing: -0.01em;
 }
 
@@ -546,7 +546,7 @@ html[lang='fr'] .font-display {
 html[lang='ar'] .ds-title,
 html[lang='ar'] .site-root h1,
 html[lang='ar'] .site-root h2 {
-  font-family: 'Reem Kufi', 'IBM Plex Sans Arabic', serif;
+  font-family: 'Reem Kufi', 'IBM Plex Sans Arabic', 'IBM Plex Sans Arabic Fallback', serif;
   font-weight: 600;
   line-height: 1.42;
 }

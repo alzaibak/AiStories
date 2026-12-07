@@ -1,0 +1,5 @@
+# robots.txt de l'hôte d'administration — aucune page d'administration n'a
+# vocation à être indexée. Copié dans dist-admin/robots.txt par
+# `npm run build:admin` (plugin `admin-security-files`, vite.admin.config.ts).
+User-agent: *
+Disallow: /

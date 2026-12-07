@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Check, Crop, ImagePlus, Loader2, Trash2, UploadCloud, X } from 'lucide-react';
 import { api } from '@/lib/api';
+import { UploadProgress } from '@/components/content/UploadProgress';
 import type { SiteLanguage } from '@/lib/localization';
 
 export type StoryImageValue = {
@@ -209,7 +210,9 @@ export function StoryImagesEditor({
   title,
   language,
   saveFormId,
-  saving = false
+  saving = false,
+  entity,
+  entityId
 }: {
   value: StoryImageValue;
   onChange: (next: StoryImageValue) => void;
@@ -217,10 +220,13 @@ export function StoryImagesEditor({
   language: SiteLanguage;
   saveFormId?: string;
   saving?: boolean;
+  entity?: string;
+  entityId?: number | string;
 }) {
   const [activeLanguage, setActiveLanguage] = useState<SiteLanguage>('ar');
 
   const [busy, setBusy] = useState<'cover' | 'hero' | null>(null);
+  const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [previewTheme, setPreviewTheme] = useState<'light' | 'dark'>('light');
@@ -251,8 +257,12 @@ export function StoryImagesEditor({
       return;
     }
     setBusy(role);
+    setProgress(0);
     try {
-      const body = await api.uploadFile<UploadResponse>('/admin/content/images', file, { role });
+      const body = await api.uploadImage<UploadResponse>('/admin/content/images', file, {
+        role,
+        ...(entity && entityId != null ? { entity, entityId: String(entityId) } : {})
+      }, setProgress);
       if (role === 'cover') {
         patch({ coverImage: body.url, coverVariants: body.variants || [], socialImage: body.socialImage || '' });
       } else {
@@ -262,6 +272,7 @@ export function StoryImagesEditor({
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : imageText('تعذر رفع الصورة.', language));
     } finally {
+      setProgress(null);
       setBusy(null);
       if (coverInput.current) coverInput.current.value = '';
       if (heroInput.current) heroInput.current.value = '';
@@ -285,6 +296,7 @@ export function StoryImagesEditor({
 
       {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-800">{error}</p>}
       {notice && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm font-semibold text-emerald-900">{notice}</p>}
+      {progress !== null && <UploadProgress value={progress} language={language} />}
 
       <div className="grid gap-6 lg:grid-cols-[1.1fr_0.9fr]">
         <div className="space-y-5">

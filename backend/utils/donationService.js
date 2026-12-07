@@ -14,6 +14,8 @@ async function paidDonations(campaignId, transaction = null) {
  * Progress is a projection of paid donations, never an incrementing counter.
  * The row is locked so two simultaneous webhooks cannot overwrite each other
  * with stale totals.
+ * `completedNow` is true only for the call that moves the campaign to
+ * `completed`, so a completion email can be sent exactly once, after commit.
  */
 async function recomputeCampaignProgress(campaignId, transaction = null) {
   const ownTransaction = !transaction;
@@ -27,6 +29,7 @@ async function recomputeCampaignProgress(campaignId, transaction = null) {
       if (ownTransaction) await currentTransaction.commit();
       return null;
     }
+    const previousStatus = campaign.status;
     const donations = await paidDonations(campaign.id, currentTransaction);
     const state = campaignState(campaign, donations);
     const units = state.sponsoredUnits;
@@ -39,6 +42,7 @@ async function recomputeCampaignProgress(campaignId, transaction = null) {
     if (state.targetReached && campaign.overfundingPolicy === 'close' && campaign.status === 'active') {
       values.status = 'completed';
     }
+    const completedNow = previousStatus !== 'completed' && values.status === 'completed';
     await campaign.update(values, { transaction: currentTransaction });
 
     const items = await CampaignItem.findAll({
@@ -57,6 +61,7 @@ async function recomputeCampaignProgress(campaignId, transaction = null) {
     return {
       campaign,
       ...state,
+      completedNow,
       currency: campaign.currency,
       totalCost: campaign.costPerUnit
         ? fromCents(toCents(campaign.costPerUnit) * Math.max(0, Number(campaign.targetUnits) || 0) + toCents(campaign.extraCosts))

@@ -5,13 +5,13 @@ import {
   ScrollText, Search, Settings2, Trash2, X
 } from 'lucide-react';
 import { api, ApiError } from '@/lib/api';
-import { translateText, type SiteLanguage } from '@/lib/localization';
+import { SITE_LANGUAGES, isSiteLanguage, translateText, type SiteLanguage } from '@/lib/localization';
 import { BadgeCircle, BADGE_ICON_KEYS, COLOR_PRESETS, type BadgeTier, type BadgeView } from '@/components/badges/BadgeCircle';
 
 type LocalizedText = { name: string; description: string; howToEarn: string };
 type Translations = Record<'ar' | 'en' | 'fr', LocalizedText>;
 
-const LANGUAGES: Array<'ar' | 'en' | 'fr'> = ['ar', 'en', 'fr'];
+const LANGUAGES: Array<'ar' | 'en' | 'fr'> = SITE_LANGUAGES;
 const LANGUAGE_NAMES: Record<string, string> = { ar: 'العربية', en: 'English', fr: 'Français' };
 const TIERS: BadgeTier[] = ['bronze', 'silver', 'gold', 'platinum', 'special'];
 const TIER_NAMES: Record<BadgeTier, string> = {
@@ -208,7 +208,7 @@ function criteriaSentence(draft: Draft, language: SiteLanguage) {
 
 export function AdminBadgesPage() {
   const { locale = 'ar' } = useParams();
-  const language = (['ar', 'en', 'fr'].includes(locale) ? locale : 'ar') as SiteLanguage;
+  const language = isSiteLanguage(locale) ? locale : 'ar';
   const t = useCallback((text: string) => translateText(text, language), [language]);
 
   const [tab, setTab] = useState<'badges' | 'certificates'>('badges');

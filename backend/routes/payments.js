@@ -31,10 +31,12 @@ const { authenticate, allowRoles } = require('../middleware/authorization');
 const { validateBody } = require('../middleware/validation');
 const schemas = require('../middleware/storyValidation');
 const { subscriptionIsActive } = require('../utils/contentAccess');
+const { setPublicCache } = require('../utils/cacheHeaders');
 const { availableBookLanguages } = require('../utils/bookFiles');
 const { priceForFormat, resolvePurchaseFormat } = require('../utils/bookAvailability');
 const { shippingForBooks } = require('../utils/bookShipping');
 const { slugFromLocalized } = require('../utils/slug');
+const { entitlementGrantValues } = require('../utils/entitlementGrant');
 
 // Shown on the Stripe line item so the invoice states the bought PDF version.
 const LANGUAGE_LABELS = { ar: 'العربية', en: 'English', fr: 'Français' };
@@ -52,7 +54,8 @@ const {
   storeOrderIdFromCapture,
   captureIdFromRefund,
   captureMatchesOrder,
-  refundIsFull
+  refundIsFull,
+  orderRefundedMinor
 } = require('../utils/paypalOrders');
 const { recordAudit } = require('../utils/audit');
 const { requestedLanguage } = require('../utils/contentLocalization');
@@ -61,6 +64,7 @@ const { sendTemplateEmail } = require('../utils/email');
 const { getReturnPolicy } = require('../utils/returns/policy');
 const {
   orderRefundableAmountMinor,
+  createRefundApprovalStore,
   requestRefundApproval,
   approveRefundApproval,
   rejectRefundApproval,
@@ -78,10 +82,11 @@ const { logSecurityEvent } = require('../utils/securityEvents');
 const { resolveDonationAmount, campaignState } = require('../utils/donations');
 const { paidDonations, recomputeCampaignProgress } = require('../utils/donationService');
 const {
+  mysteryBoxPurchaseEmailVariables,
   refundMysteryBoxPurchase,
-  sendMysteryBoxPurchaseEmail,
   settleMysteryBoxPurchase
 } = require('../utils/mysteryBoxService');
+const { enqueueTransactionalEmail } = require('../utils/emailQueue');
 
 const router = express.Router();
 const readers = [authenticate, allowRoles('READER')];
@@ -139,28 +144,196 @@ async function sendDonationReceiptEmail(donationId) {
         campaign: donation.campaign.translations?.[language]?.title
           || donation.campaign.translations?.ar?.title
           || donation.campaign.slug
-      } : {})
+      } : {}),
+      actionUrl: donationActionUrl(donation, language)
     },
     purpose: 'donation receipt'
   });
 }
 
-async function sendOrderConfirmationEmail(orderId) {
-  const order = await StoreOrder.findByPk(orderId);
-  if (!order) throw new Error(`Store order ${orderId} was not found.`);
-  const user = await User.findByPk(order.userId);
-  if (!user) throw new Error(`The reader for store order ${orderId} was not found.`);
+function donationCampaignTitle(donation, language) {
+  if (!donation.campaign) return '';
+  return donation.campaign.translations?.[language]?.title
+    || donation.campaign.translations?.ar?.title
+    || donation.campaign.slug;
+}
+
+/** The page a donation e-mail links to: its campaign, or the donations page. */
+function donationActionUrl(donation, language) {
+  return donation.campaign
+    ? `${getClientAppUrl()}/${language}/donation-campaigns/${donation.campaign.slug}`
+    : `${getClientAppUrl()}/${language}/donations`;
+}
+
+async function sendDonationFailedEmail(donationId) {
+  const donation = await Donation.findByPk(donationId, {
+    include: [{ model: DonationCampaign, as: 'campaign', attributes: ['slug', 'translations'] }]
+  });
+  // A retry or a late success may have moved the donation since the failure:
+  // never tell a reader their gift failed while it is paid.
+  if (!donation || donation.status !== 'failed' || !donation.userId) return;
+  const user = await User.findByPk(donation.userId);
+  if (!user) return;
+  const language = requestedLanguage(user.language);
   await sendRequiredTemplateEmail({
-    templateCode: 'order_confirmation',
+    templateCode: 'donation_failed',
     to: user.email,
-    language: requestedLanguage(user.language),
+    language,
     variables: {
       firstName: user.firstName,
+      amount: donation.amount,
+      currency: donation.currency,
+      ...(donation.campaign ? { campaign: donationCampaignTitle(donation, language) } : {}),
+      actionUrl: donationActionUrl(donation, language)
+    },
+    purpose: 'donation failure'
+  });
+}
+
+/**
+ * Met en file l'e-mail d'échec de don depuis la transaction du webhook : la
+ * ligne de file est commitée avec le statut `failed`, donc jamais perdue ni
+ * renvoyée deux fois (clé de déduplication stable par don).
+ */
+async function enqueueDonationFailureEmail(donationId, transaction) {
+  const donation = await Donation.findByPk(donationId, {
+    include: [{ model: DonationCampaign, as: 'campaign', attributes: ['slug', 'translations'] }],
+    transaction
+  });
+  // A retry or a late success may have moved the donation since the failure:
+  // never tell a reader their gift failed while it is paid.
+  if (!donation || donation.status !== 'failed' || !donation.userId) return;
+  const donor = await User.findByPk(donation.userId, { transaction });
+  if (!donor) return;
+  const language = requestedLanguage(donor.language);
+  await enqueueTransactionalEmail({
+    templateCode: 'donation_failed',
+    userId: donor.id,
+    variables: {
+      amount: donation.amount,
+      currency: donation.currency,
+      ...(donation.campaign ? { campaign: donationCampaignTitle(donation, language) } : {}),
+      actionUrl: donationActionUrl(donation, language)
+    },
+    dedupeKey: `donation-failed:${donation.id}`,
+    transaction
+  });
+}
+
+async function sendCampaignCompletedEmail(campaignId) {
+  const campaign = await DonationCampaign.findByPk(campaignId, {
+    attributes: ['id', 'slug', 'translations', 'status', 'goalAmount', 'raisedAmount', 'currency', 'createdBy']
+  });
+  // Only the transition writes the mail: a replayed webhook must not resend it.
+  if (!campaign || campaign.status !== 'completed' || !campaign.createdBy) return;
+  const creator = await User.findByPk(campaign.createdBy);
+  if (!creator) return;
+  const language = requestedLanguage(creator.language);
+  await sendRequiredTemplateEmail({
+    templateCode: 'campaign_completed',
+    to: creator.email,
+    language,
+    variables: {
+      firstName: creator.firstName,
+      campaign: campaign.translations?.[language]?.title || campaign.translations?.ar?.title || campaign.slug,
+      raised: campaign.raisedAmount,
+      goal: campaign.goalAmount,
+      currency: campaign.currency,
+      actionUrl: `${getClientAppUrl()}/${language}/donation-campaigns/${campaign.slug}`
+    },
+    purpose: 'campaign completion'
+  });
+}
+
+/**
+ * Post-commit notifications for a settled PayPal donation: the receipt, and the
+ * completion e-mail when this capture completed its campaign. Runs after the
+ * transaction commits; a delivery failure is logged, never thrown.
+ */
+async function notifyPaypalDonationSettlement(donation, settled) {
+  if (!settled?.settled) return;
+  await sendDonationReceiptEmail(donation.id).catch((error) => {
+    console.error(`Échec de l’envoi du reçu de don PayPal (${donation.id}) :`, error.message);
+  });
+  if (settled.campaignCompleted && donation.campaignId) {
+    await sendCampaignCompletedEmail(donation.campaignId).catch((error) => {
+      console.error(`Échec de l’envoi de fin de campagne (${donation.campaignId}) :`, error.message);
+    });
+  }
+}
+
+/** The receipt page of a paid order. */
+function orderActionUrl(order, language) {
+  return `${getClientAppUrl()}/${language}/orders/${order.id}/thank-you`;
+}
+
+/** Met en file la confirmation de commande, dans la transaction du webhook. */
+async function enqueueOrderConfirmationEmail(order, transaction) {
+  if (!order?.userId) return;
+  const reader = await User.findByPk(order.userId, { transaction });
+  if (!reader) return;
+  const language = requestedLanguage(reader.language);
+  await enqueueTransactionalEmail({
+    templateCode: 'order_confirmation',
+    userId: reader.id,
+    variables: {
       orderId: order.id,
       total: order.total,
-      currency: order.currency
+      currency: order.currency,
+      actionUrl: orderActionUrl(order, language)
     },
-    purpose: 'order confirmation'
+    dedupeKey: `order-confirmation:${order.id}`,
+    transaction
+  });
+}
+
+/** Met en file le reçu d'un don (ponctuel ou récurrent), dans la transaction. */
+async function enqueueDonationReceiptEmail(donation, { campaign, transaction } = {}) {
+  if (!donation?.userId) return;
+  const donor = await User.findByPk(donation.userId, { transaction });
+  if (!donor) return;
+  const language = requestedLanguage(donor.language);
+  const relatedCampaign = campaign === undefined && donation.campaignId
+    ? await DonationCampaign.findByPk(donation.campaignId, { transaction })
+    : campaign;
+  const reference = { campaign: relatedCampaign || null };
+  await enqueueTransactionalEmail({
+    templateCode: 'donation_receipt',
+    userId: donor.id,
+    variables: {
+      amount: donation.amount,
+      currency: donation.currency,
+      ...(relatedCampaign ? { campaign: donationCampaignTitle(reference, language) } : {}),
+      actionUrl: donationActionUrl(reference, language)
+    },
+    dedupeKey: `donation-receipt:${donation.id}`,
+    transaction
+  });
+}
+
+/** Met en file l'e-mail de fin de campagne au créateur, dans la transaction. */
+async function enqueueCampaignCompletedEmail(campaignId, transaction) {
+  const campaign = campaignId
+    ? await DonationCampaign.findByPk(campaignId, { transaction })
+    : null;
+  if (!campaign || campaign.status !== 'completed' || !campaign.createdBy) return;
+  const creator = await User.findByPk(campaign.createdBy, { transaction });
+  if (!creator) return;
+  const language = requestedLanguage(creator.language);
+  await enqueueTransactionalEmail({
+    templateCode: 'campaign_completed',
+    userId: creator.id,
+    variables: {
+      campaign: campaign.translations?.[language]?.title
+        || campaign.translations?.ar?.title
+        || campaign.slug,
+      raised: campaign.raisedAmount,
+      goal: campaign.goalAmount,
+      currency: campaign.currency,
+      actionUrl: `${getClientAppUrl()}/${language}/donation-campaigns/${campaign.slug}`
+    },
+    dedupeKey: `campaign-completed:${campaign.id}`,
+    transaction
   });
 }
 
@@ -213,8 +386,10 @@ async function markPaypalDonationPaid(capture, { transaction, req = null, source
     paypalCaptureId: capture.id || null,
     paidAt: new Date()
   }, { transaction });
-  if (donation.campaignId) await recomputeCampaignProgress(donation.campaignId, transaction);
-  return { settled: true, donation };
+  const campaignResult = donation.campaignId
+    ? await recomputeCampaignProgress(donation.campaignId, transaction)
+    : null;
+  return { settled: true, donation, campaignCompleted: Boolean(campaignResult?.completedNow) };
 }
 
 function assertTwoDecimalCurrency(currency) {
@@ -362,6 +537,12 @@ async function reconcileOrderWithStripe(order, req, stripeClient = null) {
     const transaction = await sequelize.transaction();
     try {
       const result = await settleStoreOrder(session, 'paid', transaction, { req, source: 'reconciliation' });
+      // Même contrat que le webhook : l'e-mail de confirmation est mis en file
+      // dans la transaction du règlement. Un webhook tardif ne le duplique pas
+      // (même clé de déduplication), et un redémarrage ne le perd pas.
+      if (result?.settled && result.order) {
+        await enqueueOrderConfirmationEmail(result.order, transaction);
+      }
       await transaction.commit();
       return { reconciled: Boolean(result?.settled), ...result };
     } catch (error) {
@@ -740,7 +921,18 @@ async function settleStoreOrder(session, status, transaction, { req = null, sour
     transaction,
     lock: transaction.LOCK.UPDATE
   });
-  if (!order) throw new Error(`Store order ${orderId} for Stripe Checkout session was not found.`);
+  if (!order) {
+    // A session that references an order we cannot find will never resolve by
+    // retrying: acknowledge the event and raise an alert instead of letting
+    // Stripe resend it for days.
+    await logSecurityEvent(req || {}, {
+      type: 'stripe_order_not_found',
+      severity: 'high',
+      reason: `Stripe Checkout session ${session.id || 'unknown'} references store order ${orderId}, which does not exist.`,
+      metadata: { orderId, sessionId: session.id || null, source }
+    });
+    return { settled: false, missing: true, orderId };
+  }
   const fromStatus = normalizeOrderStatus(order.status);
 
   if (status !== 'paid') {
@@ -987,9 +1179,16 @@ async function refundPaypalStoreOrder(order, refund, transaction) {
   }
   const full = refundIsFull(refund, order);
   const nextStatus = full ? 'refunded' : 'partially_refunded';
+  const previousRefundedMinor = orderRefundedMinor(order);
+  const refundMinor = captureAmount(refund).minor;
+  const paidMinor = toMinorUnits(order.paidAmount ?? order.total, String(order.currency).toUpperCase());
+  const nextRefundedMinor = previousRefundedMinor === null || refundMinor === null || paidMinor === null
+    ? previousRefundedMinor
+    : Math.min(paidMinor, previousRefundedMinor + refundMinor);
   await order.update({
     status: nextStatus,
-    paypalRefundId: refund.id || order.paypalRefundId
+    paypalRefundId: refund.id || order.paypalRefundId,
+    ...(nextRefundedMinor !== null ? { refundedAmount: decimalFromMinor(nextRefundedMinor) } : {})
   }, { transaction });
   await recordOrderEvent(order, full ? 'payment_refunded' : 'payment_partially_refunded', {
     fromStatus,
@@ -1028,6 +1227,12 @@ async function reconcileOrderWithPaypal(order, req = null) {
       req,
       source: 'reconciliation'
     });
+    // Même contrat que Stripe : la confirmation est mise en file dans la
+    // transaction du règlement, donc un arrêt juste après le commit ne la perd
+    // pas, et un webhook tardif ne la duplique pas (même clé de déduplication).
+    if (result?.settled && result.order) {
+      await enqueueOrderConfirmationEmail(result.order, transaction);
+    }
     await transaction.commit();
     return { reconciled: Boolean(result?.settled), ...result };
   } catch (error) {
@@ -1290,7 +1495,7 @@ async function syncReturnRefund(refund, transaction) {
   }
 }
 
-async function handleStripeEvent(event, transaction, postCommitActions = [], req = null) {
+async function handleStripeEvent(event, transaction, req = null) {
   const object = event.data.object;
   switch (event.type) {
     case 'checkout.session.completed':
@@ -1299,24 +1504,9 @@ async function handleStripeEvent(event, transaction, postCommitActions = [], req
         ['paid', 'no_payment_required'].includes(object.payment_status)) {
         const orderSettled = await settleStoreOrder(object, 'paid', transaction, { req: req || null, source: 'webhook' });
         const orderId = Number(object.metadata.orderId);
-        if (orderSettled?.settled) postCommitActions.push(['order confirmation', async () => {
-          const order = await StoreOrder.findByPk(orderId);
-          if (!order) throw new Error(`Store order ${orderId} was not found after its payment was committed.`);
-          const user = await User.findByPk(order.userId);
-          if (!user) throw new Error(`The reader for store order ${orderId} was not found.`);
-          await sendRequiredTemplateEmail({
-            templateCode: 'order_confirmation',
-            to: user.email,
-            language: requestedLanguage(user.language),
-            variables: {
-              firstName: user.firstName,
-              orderId: order.id,
-              total: order.total,
-              currency: order.currency
-            },
-            purpose: 'order confirmation'
-          });
-        }]);
+        if (orderSettled?.settled && orderSettled.order) {
+          await enqueueOrderConfirmationEmail(orderSettled.order, transaction);
+        }
         if (object.metadata?.promoRedemptionId) {
           await finalizePromoRedemption(Number(object.metadata.promoRedemptionId), object.id, transaction);
         }
@@ -1324,10 +1514,17 @@ async function handleStripeEvent(event, transaction, postCommitActions = [], req
         ['paid', 'no_payment_required'].includes(object.payment_status)) {
         const purchase = await settleMysteryBoxPurchase(object, 'paid', transaction);
         if (purchase) {
-          const purchaseId = purchase.id;
-          postCommitActions.push(['mystery box confirmation', async () => {
-            await sendMysteryBoxPurchaseEmail(purchaseId);
-          }]);
+          const buyer = await User.findByPk(purchase.userId, { transaction });
+          if (buyer) {
+            const language = requestedLanguage(buyer.language);
+            await enqueueTransactionalEmail({
+              templateCode: 'mystery_box_purchase',
+              userId: buyer.id,
+              variables: mysteryBoxPurchaseEmailVariables(purchase, language),
+              dedupeKey: `mystery-box-purchase:${purchase.id}`,
+              transaction
+            });
+          }
         }
       } else if (object.mode === 'payment' && object.metadata?.donationId &&
         ['paid', 'no_payment_required'].includes(object.payment_status)) {
@@ -1365,24 +1562,13 @@ async function handleStripeEvent(event, transaction, postCommitActions = [], req
             ? object.payment_intent
             : object.payment_intent?.id || null
         }, { transaction });
-        if (donation.campaignId) await recomputeCampaignProgress(donation.campaignId, transaction);
-        postCommitActions.push(['donation receipt', async () => {
-          const donation = await Donation.findByPk(donationId);
-          if (!donation) throw new Error(`Donation ${donationId} was not found after its payment was committed.`);
-          const user = donation.userId ? await User.findByPk(donation.userId) : null;
-          if (!user) throw new Error(`The reader for donation ${donationId} was not found.`);
-          await sendRequiredTemplateEmail({
-            templateCode: 'donation_receipt',
-            to: user.email,
-            language: requestedLanguage(user.language),
-            variables: {
-              firstName: user.firstName,
-              amount: donation.amount,
-              currency: donation.currency
-            },
-            purpose: 'donation receipt'
-          });
-        }]);
+        if (donation.campaignId) {
+          const campaignResult = await recomputeCampaignProgress(donation.campaignId, transaction);
+          if (campaignResult?.completedNow) {
+            await enqueueCampaignCompletedEmail(donation.campaignId, transaction);
+          }
+        }
+        await enqueueDonationReceiptEmail(donation, { campaign, transaction });
       } else if (object.mode === 'subscription' && object.subscription) {
         const recurringDonationId = Number(object.metadata?.recurringDonationId);
         if (Number.isSafeInteger(recurringDonationId) && recurringDonationId > 0) {
@@ -1421,10 +1607,12 @@ async function handleStripeEvent(event, transaction, postCommitActions = [], req
         await settleMysteryBoxPurchase(object, 'cancelled', transaction);
       }
       if (object.mode === 'payment' && object.metadata?.donationId) {
-        await Donation.update({ status: 'failed' }, {
-          where: { id: Number(object.metadata.donationId), status: 'pending' },
+        const failedDonationId = Number(object.metadata.donationId);
+        const [failedCount] = await Donation.update({ status: 'failed' }, {
+          where: { id: failedDonationId, status: 'pending' },
           transaction
         });
+        if (failedCount) await enqueueDonationFailureEmail(failedDonationId, transaction);
       }
       if (object.metadata?.promoRedemptionId) {
         await releasePromoRedemption(Number(object.metadata.promoRedemptionId), transaction);
@@ -1446,10 +1634,12 @@ async function handleStripeEvent(event, transaction, postCommitActions = [], req
         await settleMysteryBoxPurchase(object, 'cancelled', transaction);
       }
       if (object.mode === 'payment' && object.metadata?.donationId) {
-        await Donation.update({ status: 'failed' }, {
-          where: { id: Number(object.metadata.donationId), status: 'pending' },
+        const failedDonationId = Number(object.metadata.donationId);
+        const [failedCount] = await Donation.update({ status: 'failed' }, {
+          where: { id: failedDonationId, status: 'pending' },
           transaction
         });
+        if (failedCount) await enqueueDonationFailureEmail(failedDonationId, transaction);
       }
       if (object.metadata?.promoRedemptionId) {
         await releasePromoRedemption(Number(object.metadata.promoRedemptionId), transaction);
@@ -1475,44 +1665,36 @@ async function handleStripeEvent(event, transaction, postCommitActions = [], req
       await syncInvoiceStatus(object, 'active', transaction);
       {
         const receipt = await recordRecurringDonationInvoice(object, transaction);
-        if (receipt) postCommitActions.push(['donation receipt', async () => {
-          const user = receipt.recurringDonation.user;
-          const campaign = receipt.recurringDonation.campaign;
-          const language = requestedLanguage(user?.language);
-          await sendRequiredTemplateEmail({
-            templateCode: 'donation_receipt',
-            to: user.email,
-            language,
-            variables: {
-              firstName: user.firstName,
-              amount: receipt.donation.amount,
-              currency: receipt.donation.currency,
-              campaign: campaign?.translations?.[language]?.title || campaign?.translations?.ar?.title || campaign?.slug
-            },
-            purpose: 'donation receipt'
+        if (receipt) {
+          await enqueueDonationReceiptEmail(receipt.donation, {
+            campaign: receipt.recurringDonation.campaign,
+            transaction
           });
-        }]);
+        }
         const stripeSubscriptionId = getInvoiceSubscriptionId(object);
-        if (stripeSubscriptionId) postCommitActions.push(['subscription renewal email', async () => {
+        if (stripeSubscriptionId) {
           const subscription = await Subscription.findOne({
             where: { stripeSubscriptionId },
-            include: [{ model: Plan, as: 'plan', attributes: ['name', 'translations'] }]
+            include: [{ model: Plan, as: 'plan', attributes: ['name', 'translations'] }],
+            transaction
           });
-          if (!subscription) return;
-          const user = await User.findByPk(subscription.userId);
-          if (!user) throw new Error(`The reader for subscription ${subscription.id} was not found.`);
-          const language = requestedLanguage(user.language);
-          await sendRequiredTemplateEmail({
-            templateCode: 'subscription_renewal',
-            to: user.email,
-            language,
-            variables: {
-              firstName: user.firstName,
-              planName: subscription.plan?.translations?.[language]?.name || subscription.plan?.name || ''
-            },
-            purpose: 'subscription renewal'
-          });
-        }]);
+          const subscriber = subscription
+            ? await User.findByPk(subscription.userId, { transaction })
+            : null;
+          if (subscription && subscriber) {
+            const language = requestedLanguage(subscriber.language);
+            await enqueueTransactionalEmail({
+              templateCode: 'subscription_renewal',
+              userId: subscriber.id,
+              variables: {
+                planName: subscription.plan?.translations?.[language]?.name || subscription.plan?.name || '',
+                actionUrl: `${getClientAppUrl()}/${language}/account`
+              },
+              dedupeKey: `subscription-renewal:${subscription.id}:${object.id}`,
+              transaction
+            });
+          }
+        }
       }
       break;
     case 'invoice.payment_failed':
@@ -1613,7 +1795,6 @@ async function stripeWebhookHandler(req, res) {
     metadata: event.data?.object?.metadata || {}
   };
   let transaction;
-  const postCommitActions = [];
   let stripeEvent;
   try {
     transaction = await sequelize.transaction();
@@ -1638,16 +1819,12 @@ async function stripeWebhookHandler(req, res) {
       await transaction.commit();
       return res.json({ received: true, duplicate: true });
     }
-    await handleStripeEvent(event, transaction, postCommitActions, req);
+    await handleStripeEvent(event, transaction, req);
     await stripeEvent.update({ status: 'processed', processedAt: new Date() }, { transaction });
     await transaction.commit();
-    for (const [description, action] of postCommitActions) {
-      try {
-        await action();
-      } catch (error) {
-        logError(`Échec de l’envoi de l’e-mail post-paiement (${description}) :`, error);
-      }
-    }
+    // Les e-mails de confirmation ont été mis en file dans cette transaction :
+    // la réponse ne dépend ni de leur rendu ni du SMTP, et un redémarrage juste
+    // après ce 200 ne les perd pas (le processeur de file les reprend).
     return res.json({ received: true });
   } catch (error) {
     if (transaction && !transaction.finished) await transaction.rollback();
@@ -1707,7 +1884,6 @@ async function paypalWebhookHandler(req, res) {
     currency: resource.amount?.currency_code || null
   };
   let transaction;
-  const postCommitActions = [];
   try {
     transaction = await sequelize.transaction();
     const [paypalEvent, created] = await PaypalEvent.findOrCreate({
@@ -1741,14 +1917,16 @@ async function paypalWebhookHandler(req, res) {
         if (storeOrder) {
           const settled = await settlePaypalStoreOrder(resource, { transaction, req, source: 'webhook' });
           if (settled.settled) {
-            postCommitActions.push(['order confirmation', () => sendOrderConfirmationEmail(settled.order.id)]);
+            await enqueueOrderConfirmationEmail(settled.order, transaction);
           }
           break;
         }
         const settled = await markPaypalDonationPaid(resource, { transaction, req, source: 'webhook' });
         if (settled.settled) {
-          const donationId = settled.donation.id;
-          postCommitActions.push(['donation receipt', () => sendDonationReceiptEmail(donationId)]);
+          await enqueueDonationReceiptEmail(settled.donation, { transaction });
+          if (settled.campaignCompleted) {
+            await enqueueCampaignCompletedEmail(settled.donation.campaignId, transaction);
+          }
         }
         break;
       }
@@ -1768,6 +1946,7 @@ async function paypalWebhookHandler(req, res) {
         const donation = await paypalDonationForCapture(resource, transaction);
         if (donation && donation.status === 'pending') {
           await donation.update({ status: 'failed', paypalCaptureId: resource.id || null }, { transaction });
+          await enqueueDonationFailureEmail(donation.id, transaction);
         }
         break;
       }
@@ -1808,13 +1987,8 @@ async function paypalWebhookHandler(req, res) {
     }
     await paypalEvent.update({ status: 'processed', processedAt: new Date() }, { transaction });
     await transaction.commit();
-    for (const [description, action] of postCommitActions) {
-      try {
-        await action();
-      } catch (error) {
-        logError(`Échec de l’e-mail post-don PayPal (${description}) :`, error);
-      }
-    }
+    // Les e-mails ont été mis en file dans cette transaction : la réponse ne
+    // dépend pas du SMTP et un redémarrage juste après ce 200 ne les perd pas.
     return res.json({ received: true });
   } catch (error) {
     if (transaction && !transaction.finished) await transaction.rollback();
@@ -1836,6 +2010,7 @@ router.get('/plans', async (req, res, next) => {
       attributes: ['id', 'name', 'slug', 'price', 'currency', 'interval', 'features', 'translations', 'isFamily'],
       order: [['price', 'ASC']]
     });
+    setPublicCache(res);
     res.json(plans.map((plan) => localizePlan(plan, language)).filter(Boolean));
   } catch (error) {
     next(error);
@@ -2370,16 +2545,27 @@ router.post('/donations/checkout', ...readers, validateBody(schemas.donationChec
       });
       const metadata = { recurringDonationId: String(recurringDonation.id), userId: String(req.user.id) };
       const session = await stripe.checkout.sessions.create({
+        ui_mode: 'embedded_page',
+        redirect_on_completion: 'if_required',
         mode: 'subscription',
         customer,
         metadata,
         subscription_data: { metadata },
         line_items: [{ quantity: 1, price_data: { currency: 'eur', unit_amount: amountMinor, recurring: { interval: 'month' }, product_data: { name: 'Monthly support for Islamic Stories' } } }],
-        success_url: `${baseUrl}/checkout/result?session_id={CHECKOUT_SESSION_ID}&donation_id=${recurringDonation.id}`,
-        cancel_url: `${baseUrl}/donate?checkout=cancelled`
+        return_url: `${baseUrl}/checkout/result?session_id={CHECKOUT_SESSION_ID}&donation_id=${recurringDonation.id}`
       }, { idempotencyKey: `platform-recurring-donation-${recurringDonation.id}` });
+      if (!session.client_secret) {
+        await stripe.checkout.sessions.expire(session.id);
+        throw new Error('Stripe did not return an embedded Checkout secret.');
+      }
       await recurringDonation.update({ stripeCheckoutSessionId: session.id });
-      return res.status(201).json({ donationId: recurringDonation.id, checkoutUrl: session.url, recurring: true });
+      return res.status(201).json({
+        donationId: recurringDonation.id,
+        sessionId: session.id,
+        clientSecret: session.client_secret,
+        amount: (amountMinor / 100).toFixed(2),
+        recurring: true
+      });
     }
     donation = await Donation.create({
       campaignId: null,
@@ -2408,16 +2594,26 @@ router.post('/donations/checkout', ...readers, validateBody(schemas.donationChec
     const stripe = createStripeClient();
     const customer = await ensureStripeCustomer(req.user, stripe);
     const session = await stripe.checkout.sessions.create({
+      ui_mode: 'embedded_page',
+      redirect_on_completion: 'if_required',
       mode: 'payment',
       customer,
       metadata: { donationId: String(donation.id), userId: String(req.user.id) },
       line_items: [{ quantity: 1, price_data: { currency: 'eur', unit_amount: amountMinor, product_data: { name: 'Support Islamic Stories' } } }],
-      success_url: `${baseUrl}/checkout/result?session_id={CHECKOUT_SESSION_ID}&donation_id=${donation.id}`,
-      cancel_url: `${baseUrl}/donate?checkout=cancelled`
+      return_url: `${baseUrl}/checkout/result?session_id={CHECKOUT_SESSION_ID}&donation_id=${donation.id}`
     }, { idempotencyKey: `platform-donation-${donation.id}` });
-    if (!session.url) throw new Error('Stripe did not return a Checkout URL.');
+    if (!session.client_secret) {
+      await stripe.checkout.sessions.expire(session.id);
+      throw new Error('Stripe did not return an embedded Checkout secret.');
+    }
     await donation.update({ stripeCheckoutSessionId: session.id });
-    res.status(201).json({ donationId: donation.id, checkoutUrl: session.url, recurring: false });
+    res.status(201).json({
+      donationId: donation.id,
+      sessionId: session.id,
+      clientSecret: session.client_secret,
+      amount: (amountMinor / 100).toFixed(2),
+      recurring: false
+    });
   } catch (error) {
     if (donation) await donation.update({ status: 'failed' }).catch(() => {});
     if (recurringDonation) await recurringDonation.update({ status: 'expired' }).catch(() => {});
@@ -2487,6 +2683,8 @@ router.post('/donation-campaigns/:id/checkout', ...readers, validateBody(schemas
           userId: String(req.user.id)
         };
         const session = await stripe.checkout.sessions.create({
+          ui_mode: 'embedded_page',
+          redirect_on_completion: 'if_required',
           mode: 'subscription',
           customer,
           metadata,
@@ -2500,16 +2698,21 @@ router.post('/donation-campaigns/:id/checkout', ...readers, validateBody(schemas
               product_data: { name: `Monthly donation: ${localizedCampaign?.title || campaign.slug}` }
             }
           }],
-          success_url: `${baseUrl}/checkout/result?session_id={CHECKOUT_SESSION_ID}&donation_id=${recurringDonation.id}`,
-          cancel_url: `${baseUrl}/donation-campaigns/${encodeURIComponent(campaign.slug)}?checkout=cancelled`
+          return_url: `${baseUrl}/checkout/result?session_id={CHECKOUT_SESSION_ID}&donation_id=${recurringDonation.id}`
         }, { idempotencyKey: `recurring-donation-${recurringDonation.id}` });
-        if (!session.url) {
+        if (!session.client_secret) {
           await stripe.checkout.sessions.expire(session.id);
-          throw new Error('Stripe did not return a Checkout URL.');
+          throw new Error('Stripe did not return an embedded Checkout secret.');
         }
         await recurringDonation.update({ stripeCheckoutSessionId: session.id });
         await recordAudit(req, 'CREATE_RECURRING_DONATION_CHECKOUT', 'RecurringDonation', recurringDonation.id, { campaignId: campaign.id });
-        return res.status(201).json({ donationId: recurringDonation.id, checkoutUrl: session.url, recurring: true });
+        return res.status(201).json({
+          donationId: recurringDonation.id,
+          sessionId: session.id,
+          clientSecret: session.client_secret,
+          amount: resolved.amount,
+          recurring: true
+        });
       } catch (error) {
         await recurringDonation.update({ status: 'expired' });
         throw error;
@@ -2549,6 +2752,8 @@ router.post('/donation-campaigns/:id/checkout', ...readers, validateBody(schemas
       const localizedCampaign = campaign.translations?.[req.body.language] || campaign.translations?.ar;
       const baseUrl = `${getClientAppUrl()}/${req.body.language}`;
       session = await stripe.checkout.sessions.create({
+        ui_mode: 'embedded_page',
+        redirect_on_completion: 'if_required',
         mode: 'payment',
         customer,
         metadata: { donationId: String(donation.id), campaignId: String(campaign.id), userId: String(req.user.id) },
@@ -2560,25 +2765,26 @@ router.post('/donation-campaigns/:id/checkout', ...readers, validateBody(schemas
             product_data: { name: `Donation: ${localizedCampaign?.title || campaign.slug}` }
           }
         }],
-        success_url: `${baseUrl}/checkout/result?session_id={CHECKOUT_SESSION_ID}&donation_id=${donation.id}`,
-        cancel_url: `${baseUrl}/donation-campaigns/${encodeURIComponent(campaign.slug)}?checkout=cancelled`
+        return_url: `${baseUrl}/checkout/result?session_id={CHECKOUT_SESSION_ID}&donation_id=${donation.id}`
       }, { idempotencyKey: `donation-${donation.id}` });
     } catch (error) {
       await donation.update({ status: 'failed' });
       throw error;
     }
-    if (!session.url) {
+    if (!session.client_secret) {
       await stripe.checkout.sessions.expire(session.id);
       await donation.update({ status: 'failed' });
-      throw new Error('Stripe did not return a Checkout URL.');
+      throw new Error('Stripe did not return an embedded Checkout secret.');
     }
     await donation.update({ stripeCheckoutSessionId: session.id });
     await recordAudit(req, 'CREATE_DONATION_CHECKOUT', 'Donation', donation.id, { campaignId: campaign.id });
     res.status(201).json({
       donationId: donation.id,
-      checkoutUrl: session.url,
+      sessionId: session.id,
+      clientSecret: session.client_secret,
       amount: resolved.amount,
-      unitsSponsored: resolved.units
+      unitsSponsored: resolved.units,
+      recurring: false
     });
   } catch (error) {
     next(error);
@@ -2603,11 +2809,7 @@ router.get('/payments/donations/:id/status', ...readers, async (req, res, next) 
           if (!transaction.finished) await transaction.rollback();
           throw error;
         }
-        if (settled.settled) {
-          await sendDonationReceiptEmail(donation.id).catch((error) => {
-            console.error(`Échec de l’envoi du reçu de don PayPal (${donation.id}) :`, error.message);
-          });
-        }
+        await notifyPaypalDonationSettlement(donation, settled);
       } catch (error) {
         // Not approved yet or PayPal temporarily unavailable: the donation
         // stays pending and the webhook (or the next poll) settles it.
@@ -2733,11 +2935,9 @@ router.get('/orders/:id/status', ...readers, async (req, res, next) => {
         };
       }
       order = await loadOrderForUser(orderId, req.user.id);
-      if (reconciliation?.settled && (order?.paymentProvider || 'stripe') === 'paypal') {
-        await sendOrderConfirmationEmail(orderId).catch((error) => {
-          console.error(`PayPal order confirmation email failed for order ${orderId}:`, error.message);
-        });
-      }
+      // La confirmation du retour PayPal a déjà été mise en file dans la
+      // transaction du règlement (reconcileOrderWithPaypal) : l'envoyer ici
+      // créerait un second e-mail.
     }
     res.set('Cache-Control', 'private, no-store');
     res.json({
@@ -2806,7 +3006,10 @@ router.get('/payments/session/:sessionId', authenticate, async (req, res, next) 
               paidAt: new Date(),
               stripePaymentIntentId: typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id || null
             });
-            if (oneTimeDonation.campaignId) await recomputeCampaignProgress(oneTimeDonation.campaignId);
+            if (oneTimeDonation.campaignId) {
+              const campaignResult = await recomputeCampaignProgress(oneTimeDonation.campaignId);
+              if (campaignResult?.completedNow) await sendCampaignCompletedEmail(oneTimeDonation.campaignId);
+            }
           } else if (session.status === 'expired') {
             await oneTimeDonation.update({ status: 'canceled' });
           }
@@ -2983,95 +3186,109 @@ router.post('/admin/store-orders/:id/sync', ...admins, async (req, res, next) =>
   }
 });
 
-const refundApprovalStore = {
-  findPending: (orderId) => OrderRefundApproval.findOne({ where: { orderId, status: 'pending' } }),
-  create: (values) => OrderRefundApproval.create({ ...values, status: 'pending' }),
-  markApproved: (approval, approver) => approval.update({
-    status: 'approved',
-    approvedByAdminId: approver.id,
-    approvedAt: new Date()
-  }),
-  markExecuted: (approval, result) => approval.update({
-    status: 'executed',
-    executedAt: new Date(),
-    stripeRefundId: result?.refundId || null,
-    failureReason: null
-  }),
-  recordFailure: (approval, error) => approval.update({
-    status: 'pending',
-    failureReason: String(error?.message || 'Stripe refund failed').slice(0, 1000)
-  }),
-  markRejected: (approval, approver, note) => approval.update({
-    status: 'rejected',
-    approvedByAdminId: approver.id,
-    rejectedAt: new Date(),
-    note: note || null
-  })
-};
+const refundApprovalStore = createRefundApprovalStore(OrderRefundApproval);
 
-/** Refund a paid order through the provider that captured it. */
+/**
+ * Refund a paid order through the provider that captured it.
+ *
+ * The order row is locked for the whole refund and `refundedAmount` is read
+ * again on that locked row, just before the provider call: two administrators
+ * refunding the same order at the same time cannot both send the remaining
+ * balance, the second one waits for the lock and is then refused.
+ */
 async function executeStoreOrderRefund(order, { admin, req, refundApprovalId = null } = {}) {
-  const fromStatus = normalizeOrderStatus(order.status);
-  if (!['paid', 'fulfilled', 'partially_refunded'].includes(fromStatus)) {
-    throw apiError(409, 'Only paid orders can be refunded.', 'ORDER_NOT_REFUNDABLE');
-  }
-  const provider = order.paymentProvider || 'stripe';
-  let refund;
-  if (provider === 'paypal') {
-    if (!order.paypalCaptureId) {
-      throw apiError(409, 'This order has no PayPal capture to refund.', 'PAYPAL_CAPTURE_MISSING');
-    }
-    const amountMinor = orderRefundableAmountMinor(order)
-      || toMinorUnits(order.total, String(order.currency).toUpperCase());
-    refund = await paypal.refundCapture({
-      captureId: order.paypalCaptureId,
-      amountMinor,
-      currency: order.currency,
-      note: `Refund for order ${order.orderNumber || order.id}`
+  const transaction = await sequelize.transaction();
+  try {
+    const locked = await StoreOrder.findByPk(order.id, {
+      transaction,
+      lock: transaction.LOCK.UPDATE
     });
-  } else {
-    if (!order.stripePaymentIntentId) {
-      throw apiError(409, 'This order has no Stripe payment intent.', 'STRIPE_PAYMENT_MISSING');
+    if (!locked) throw apiError(404, 'Store order not found.');
+    const fromStatus = normalizeOrderStatus(locked.status);
+    if (fromStatus === 'refunded') {
+      throw apiError(409, 'This order has already been fully refunded.', 'ORDER_ALREADY_REFUNDED');
     }
-    const stripe = createStripeClient();
-    refund = await stripe.refunds.create({
-      payment_intent: order.stripePaymentIntentId,
-      reason: 'requested_by_customer',
-      metadata: {
-        orderId: String(order.id),
-        adminId: String(admin.id),
-        ...(refundApprovalId ? { refundApprovalId: String(refundApprovalId) } : {})
+    if (!['paid', 'fulfilled', 'partially_refunded'].includes(fromStatus)) {
+      throw apiError(409, 'Only paid orders can be refunded.', 'ORDER_NOT_REFUNDABLE');
+    }
+    const provider = locked.paymentProvider || 'stripe';
+    let refund;
+    let amountMinor = null;
+    if (provider === 'paypal') {
+      if (!locked.paypalCaptureId) {
+        throw apiError(409, 'This order has no PayPal capture to refund.', 'PAYPAL_CAPTURE_MISSING');
       }
-    }, { idempotencyKey: `store-order-refund-${order.id}` });
-  }
-  const items = await StoreOrderItem.findAll({ where: { orderId: order.id }, attributes: ['id'] });
-  if (items.length) {
-    await Entitlement.update({ revokedAt: new Date() }, {
-      where: { orderItemId: { [Op.in]: items.map((item) => item.id) }, revokedAt: null }
+      // Still owed, computed from the locked row only: nothing outside this
+      // transaction can be trusted to tell how much is left to refund.
+      amountMinor = orderRefundableAmountMinor(locked);
+      if (!amountMinor) {
+        throw apiError(409, 'This order has already been fully refunded.', 'ORDER_ALREADY_REFUNDED');
+      }
+      refund = await paypal.refundCapture({
+        captureId: locked.paypalCaptureId,
+        amountMinor,
+        currency: locked.currency,
+        note: `Refund for order ${locked.orderNumber || locked.id}`
+      });
+    } else {
+      if (!locked.stripePaymentIntentId) {
+        throw apiError(409, 'This order has no Stripe payment intent.', 'STRIPE_PAYMENT_MISSING');
+      }
+      const stripe = createStripeClient();
+      refund = await stripe.refunds.create({
+        payment_intent: locked.stripePaymentIntentId,
+        reason: 'requested_by_customer',
+        metadata: {
+          orderId: String(locked.id),
+          adminId: String(admin.id),
+          ...(refundApprovalId ? { refundApprovalId: String(refundApprovalId) } : {})
+        }
+      }, { idempotencyKey: `store-order-refund-${locked.id}` });
+    }
+    const items = await StoreOrderItem.findAll({
+      where: { orderId: locked.id },
+      attributes: ['id'],
+      transaction
     });
-  }
-  await order.update({
-    status: 'refunded',
-    ...(provider === 'paypal'
-      ? { paypalRefundId: refund.id }
-      : { lastStripeSyncAt: new Date() })
-  });
-  await recordOrderEvent(order, 'admin_refund', {
-    fromStatus,
-    toStatus: 'refunded',
-    metadata: {
+    if (items.length) {
+      await Entitlement.update({ revokedAt: new Date() }, {
+        where: { orderItemId: { [Op.in]: items.map((item) => item.id) }, revokedAt: null },
+        transaction
+      });
+    }
+    await locked.update({
+      status: 'refunded',
+      ...(provider === 'paypal'
+        ? {
+          paypalRefundId: refund.id,
+          refundedAmount: decimalFromMinor(
+            Math.round(Number(locked.refundedAmount ?? 0) * 100) + amountMinor
+          )
+        }
+        : { lastStripeSyncAt: new Date() })
+    }, { transaction });
+    await recordOrderEvent(locked, 'admin_refund', {
+      fromStatus,
+      toStatus: 'refunded',
+      metadata: {
+        refundId: refund.id,
+        provider,
+        adminId: admin.id,
+        ...(amountMinor ? { amountMinor } : {}),
+        ...(refundApprovalId ? { refundApprovalId } : {})
+      }
+    }, transaction);
+    await transaction.commit();
+    await recordAudit(req, 'REFUND_STORE_ORDER', 'StoreOrder', locked.id, {
       refundId: refund.id,
       provider,
-      adminId: admin.id,
       ...(refundApprovalId ? { refundApprovalId } : {})
-    }
-  });
-  await recordAudit(req, 'REFUND_STORE_ORDER', 'StoreOrder', order.id, {
-    refundId: refund.id,
-    provider,
-    ...(refundApprovalId ? { refundApprovalId } : {})
-  });
-  return { id: order.id, status: 'refunded', refundId: refund.id };
+    });
+    return { id: locked.id, status: 'refunded', refundId: refund.id };
+  } catch (error) {
+    if (!transaction.finished) await transaction.rollback();
+    throw error;
+  }
 }
 
 router.post('/admin/store-orders/:id/refund', ...admins, async (req, res, next) => {
@@ -3079,6 +3296,9 @@ router.post('/admin/store-orders/:id/refund', ...admins, async (req, res, next) 
     const order = await StoreOrder.findByPk(parseId(req.params.id, 'Order'));
     if (!order) return res.status(404).json({ message: 'Store order not found.' });
     const fromStatus = normalizeOrderStatus(order.status);
+    if (fromStatus === 'refunded') {
+      return res.status(409).json({ message: 'This order has already been fully refunded.', code: 'ORDER_ALREADY_REFUNDED' });
+    }
     if (!['paid', 'fulfilled', 'partially_refunded'].includes(fromStatus)) {
       return res.status(409).json({ message: 'Only paid orders can be refunded.', code: 'ORDER_NOT_REFUNDABLE' });
     }
@@ -3089,11 +3309,15 @@ router.post('/admin/store-orders/:id/refund', ...admins, async (req, res, next) 
     } else if (!order.stripePaymentIntentId) {
       return res.status(409).json({ message: 'This order has no Stripe payment intent.', code: 'STRIPE_PAYMENT_MISSING' });
     }
+    const refundableMinor = orderRefundableAmountMinor(order);
+    if (!refundableMinor) {
+      return res.status(409).json({ message: 'This order has already been fully refunded.', code: 'ORDER_ALREADY_REFUNDED' });
+    }
     // Four-eyes circuit: a large refund is only recorded here, never sent to the provider.
     const gate = await requestRefundApproval({
       store: refundApprovalStore,
       order,
-      amountMinor: orderRefundableAmountMinor(order),
+      amountMinor: refundableMinor,
       currency: order.currency,
       admin: req.user
     });
@@ -3156,11 +3380,18 @@ router.post('/admin/store-orders/:id/resend-confirmation', ...admins, async (req
       return res.status(409).json({ message: 'Only paid orders have a confirmation email.', code: 'ORDER_NOT_PAID' });
     }
     if (!order.user?.email) return res.status(409).json({ message: 'The reader has no email address.', code: 'EMAIL_MISSING' });
+    const language = requestedLanguage(order.user.language);
     await sendRequiredTemplateEmail({
       templateCode: 'order_confirmation',
       to: order.user.email,
-      language: requestedLanguage(order.user.language),
-      variables: { firstName: order.user.firstName, orderId: order.id, total: order.total, currency: order.currency },
+      language,
+      variables: {
+        firstName: order.user.firstName,
+        orderId: order.id,
+        total: order.total,
+        currency: order.currency,
+        actionUrl: orderActionUrl(order, language)
+      },
       purpose: 'order confirmation resend'
     });
     await recordAudit(req, 'RESEND_ORDER_CONFIRMATION', 'StoreOrder', order.id);
@@ -3191,28 +3422,35 @@ router.post('/admin/store-orders/:id/entitlements/grant', ...admins, async (req,
     if (!item) return res.status(404).json({ message: 'Order item not found.' });
     if ((item.formatSnapshot || item.book?.format) !== 'ebook') return res.status(422).json({ message: 'Only e-book lines have entitlements.' });
     const existing = await Entitlement.findOne({ where: { orderItemId: item.id } });
+    const values = entitlementGrantValues(item, existing);
+    // A right that is already active is not granted again: its download
+    // counters belong to the reader and must survive the click.
+    if (existing && !values) {
+      return res.json({
+        id: existing.id,
+        orderItemId: item.id,
+        active: true,
+        alreadyActive: true,
+        downloadCount: existing.downloadCount,
+        downloadLimit: existing.downloadLimit
+      });
+    }
     const entitlement = existing
-      ? await existing.update({
-        revokedAt: null,
-        startsAt: new Date(),
-        downloadCount: 0,
-        downloadLimit: 1,
-        contentLanguage: item.language || existing.contentLanguage || null
-      })
+      ? await existing.update(values)
       : await Entitlement.create({
         userId: order.userId,
         orderItemId: item.id,
         resourceType: 'book',
         resourceId: item.bookId,
         source: 'purchase',
-        startsAt: new Date(),
+        startsAt: values.startsAt,
         expiresAt: null,
-        downloadCount: 0,
-        downloadLimit: 1,
-        contentLanguage: item.language || null
+        downloadCount: values.downloadCount,
+        downloadLimit: values.downloadLimit,
+        contentLanguage: values.contentLanguage
       });
     await recordAudit(req, 'GRANT_ENTITLEMENT', 'Entitlement', entitlement.id, { orderId, orderItemId, reason });
-    res.json({ id: entitlement.id, orderItemId: item.id, active: true });
+    res.json({ id: entitlement.id, orderItemId: item.id, active: true, alreadyActive: false });
   } catch (error) {
     next(error);
   }
@@ -3416,9 +3654,7 @@ async function reconcileStalePayments({ olderThanMinutes = 10 } = {}) {
         }
         if (settled.settled) {
           paypalDonationCount += 1;
-          await sendDonationReceiptEmail(donation.id).catch((error) => {
-            console.error(`Scheduled PayPal receipt failed for donation ${donation.id}:`, error.message);
-          });
+          await notifyPaypalDonationSettlement(donation, settled);
         }
       } catch (error) {
         // An order the donor never approved is not an error worth retrying
@@ -3448,9 +3684,7 @@ async function reconcileStalePayments({ olderThanMinutes = 10 } = {}) {
         const result = await reconcileOrderWithPaypal(order, systemReq);
         if (result.reconciled) {
           orderCount += 1;
-          await sendOrderConfirmationEmail(order.id).catch((error) => {
-            console.error(`Scheduled PayPal order receipt failed for order ${order.id}:`, error.message);
-          });
+          // L'e-mail a été mis en file dans la transaction du règlement.
         }
       } catch (error) {
         // An order the buyer never approved is abandoned after a day instead
@@ -3540,5 +3774,7 @@ module.exports = {
   handleStripeEvent,
   settleStoreOrder,
   reconcileOrderWithStripe,
-  reconcileStalePayments
+  reconcileStalePayments,
+  sendDonationFailedEmail,
+  sendCampaignCompletedEmail
 };

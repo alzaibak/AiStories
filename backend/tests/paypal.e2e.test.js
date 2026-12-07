@@ -1,5 +1,7 @@
 'use strict';
 
+const fetch = require('./support/localFetch');
+
 /**
  * Parcours PayPal de bout en bout, sans MySQL ni vrai PayPal.
  *
@@ -19,6 +21,7 @@ const http = require('node:http');
 const { once } = require('node:events');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { Op } = require('sequelize');
 
 const JWT_SECRET = 'j'.repeat(64);
 const PAYPAL_WEBHOOK_ID = 'WH-TEST-E2E';
@@ -182,7 +185,14 @@ function decorate(row) {
 }
 
 function matchesWhere(row, where) {
-  return Object.entries(where || {}).every(([key, value]) => row[key] === value);
+  return Object.entries(where || {}).every(([key, value]) => {
+    if (value && typeof value === 'object' && !(value instanceof Date)) {
+      if (Op.ne in value) return row[key] !== value[Op.ne];
+      if (Op.lt in value) return new Date(row[key]) < new Date(value[Op.lt]);
+      if (Op.in in value) return value[Op.in].includes(row[key]);
+    }
+    return row[key] === value;
+  });
 }
 
 function createMemoryModels() {
@@ -301,6 +311,39 @@ function createMemoryModels() {
     }
   };
 
+  // File d'e-mails : les webhooks mettent leurs e-mails en file dans leur
+  // transaction au lieu de les envoyer. Ce double rejoue immédiatement le
+  // processeur (utils/reminders.js) pour conserver les assertions de contenu.
+  const queuedEmails = [];
+  const scheduledRemindersModel = {
+    rows: queuedEmails,
+    async bulkCreate(rows) {
+      for (const row of rows) {
+        if (row.dedupeKey && queuedEmails.some((entry) => entry.dedupeKey === row.dedupeKey)) continue;
+        const stored = { id: queuedEmails.length + 1, status: 'pending', ...row };
+        queuedEmails.push(stored);
+        const { User } = require('../models');
+        const { sendTemplateEmail } = require('../utils/email');
+        const user = await User.findByPk(row.userId);
+        if (!user) continue;
+        await sendTemplateEmail({
+          templateCode: row.code,
+          to: user.email,
+          language: user.language,
+          variables: {
+            ...(row.metadata || {}),
+            firstName: user.firstName,
+            lastName: user.lastName,
+            email: user.email
+          },
+          purpose: `queue:${row.code}`
+        });
+        stored.status = 'sent';
+      }
+      return rows;
+    }
+  };
+
   const fakeTransaction = () => ({
     LOCK: { UPDATE: 'UPDATE' },
     finished: false,
@@ -320,6 +363,8 @@ function createMemoryModels() {
     securityEventsModel,
     auditLogs,
     auditLogsModel,
+    scheduledRemindersModel,
+    queuedEmails,
     fakeTransaction
   };
 }
@@ -372,6 +417,7 @@ test('PayPal donations: order, capture, signed webhook, mismatch and refund', as
   models.CampaignItem = { findAll: async () => [] };
   models.DonationTier = { findOne: async () => null };
   models.sequelize.transaction = async () => memory.fakeTransaction();
+  models.ScheduledReminder = memory.scheduledRemindersModel;
 
   const email = require('../utils/email');
   const sentEmails = [];
@@ -499,6 +545,7 @@ test('PayPal donations: order, capture, signed webhook, mismatch and refund', as
     assert.equal(campaign.donorCount, 1);
     assert.equal(campaign.status, 'active');
     assert.equal(receiptEmails().length, 1);
+    assert.match(receiptEmails()[0].variables.actionUrl, /\/fr\/donation-campaigns\/campagne-test$/);
   });
 
   await t.test('signed webhook is idempotent and a forged one is refused', async () => {
@@ -613,5 +660,82 @@ test('PayPal donations: order, capture, signed webhook, mismatch and refund', as
     assert.equal(campaign.sponsoredUnits, 0);
     assert.equal(campaign.donorCount, 0);
     assert.ok(memory.auditLogs.some((entry) => entry.action === 'REFUND_DONATION'));
+  });
+
+  await t.test('a return capture that completes the campaign notifies its creator', async () => {
+    const campaign = memory.campaigns.get(1);
+    campaign.createdBy = ADMIN_ID;
+    campaign.status = 'active';
+    campaign.goalAmount = '25.00';
+
+    const before = sentEmails.filter((message) => message.templateCode === 'campaign_completed').length;
+    const checkout = await request('/api/v1/donation-campaigns/1/checkout', {
+      method: 'POST',
+      headers: readerHeaders,
+      body: { amount: 30, method: 'paypal', language: 'fr' }
+    });
+    assert.equal(checkout.status, 201, JSON.stringify(checkout.data));
+
+    const token = decodeURIComponent(checkout.data.checkoutUrl.split('token=')[1]);
+    const approved = await fakeRequest(`/__test/approve/${token}`, { method: 'POST' });
+    assert.equal(approved.status, 200);
+
+    const status = await request(`/api/v1/payments/donations/${checkout.data.donationId}/status`, {
+      headers: readerHeaders
+    });
+    assert.equal(status.status, 200, JSON.stringify(status.data));
+    assert.equal(status.data.status, 'paid');
+    assert.equal(campaign.status, 'completed');
+    assert.equal(campaign.raisedAmount, '30.00');
+
+    const completions = sentEmails.filter((message) => message.templateCode === 'campaign_completed');
+    assert.equal(completions.length, before + 1);
+    assert.equal(completions.at(-1).to, 'admin@test.local');
+    assert.equal(completions.at(-1).language, 'fr');
+    assert.match(completions.at(-1).variables.actionUrl, /\/fr\/donation-campaigns\/campagne-test$/);
+  });
+
+  await t.test('scheduled reconciliation completes the campaign and announces it once', async () => {
+    const campaign = memory.campaigns.get(1);
+    campaign.createdBy = ADMIN_ID;
+    campaign.status = 'active';
+    campaign.goalAmount = (Number(campaign.raisedAmount) + 5).toFixed(2);
+
+    // This run must not look at the store-order model of the real database.
+    const storeOrderModel = models.StoreOrder;
+    models.StoreOrder = { findAll: async () => [] };
+    t.after(() => { models.StoreOrder = storeOrderModel; });
+
+    const checkout = await request('/api/v1/donation-campaigns/1/checkout', {
+      method: 'POST',
+      headers: readerHeaders,
+      body: { amount: 10, method: 'paypal', language: 'fr' }
+    });
+    assert.equal(checkout.status, 201, JSON.stringify(checkout.data));
+    const donation = memory.donations.find((row) => row.id === checkout.data.donationId);
+    const token = decodeURIComponent(checkout.data.checkoutUrl.split('token=')[1]);
+    const approved = await fakeRequest(`/__test/approve/${token}`, { method: 'POST' });
+    assert.equal(approved.status, 200);
+    // Only a donation older than the reconciliation window is retried.
+    await donation.update({ createdAt: new Date(Date.now() - 20 * 60 * 1000) });
+
+    const before = sentEmails.filter((message) => message.templateCode === 'campaign_completed').length;
+    const receiptsBefore = sentEmails.filter((message) => message.templateCode === 'donation_receipt').length;
+
+    const first = await payments.reconcileStalePayments({ olderThanMinutes: 10 });
+    assert.equal(first.donations, 1);
+    assert.equal(donation.status, 'paid');
+    assert.equal(campaign.status, 'completed');
+    assert.equal(sentEmails.filter((message) => message.templateCode === 'donation_receipt').length, receiptsBefore + 1);
+
+    const completions = sentEmails.filter((message) => message.templateCode === 'campaign_completed');
+    assert.equal(completions.length, before + 1);
+    assert.equal(completions.at(-1).to, 'admin@test.local');
+    assert.match(completions.at(-1).variables.actionUrl, /\/fr\/donation-campaigns\/campagne-test$/);
+
+    const second = await payments.reconcileStalePayments({ olderThanMinutes: 10 });
+    assert.equal(second.donations, 0);
+    assert.equal(donation.status, 'paid');
+    assert.equal(sentEmails.filter((message) => message.templateCode === 'campaign_completed').length, before + 1);
   });
 });

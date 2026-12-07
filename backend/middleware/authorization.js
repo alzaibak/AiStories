@@ -1,6 +1,10 @@
 const jwt = require('jsonwebtoken');
 const { User } = require('../models');
 
+// Rôles du portail administrateur : seuls eux sont soumis aux règles admin
+// (session `aud: admin`, mot de passe à changer).
+const ADMIN_ROLES = ['ADMIN', 'SUPER_ADMIN', 'EDITOR', 'REVIEWER'];
+
 async function authenticate(req, res, next) {
   try {
     const authorization = req.headers.authorization;
@@ -14,8 +18,7 @@ async function authenticate(req, res, next) {
       return res.status(401).json({ message: 'Identifiants invalides ou compte indisponible.' });
     }
     const adminRequest = /^\/api\/(?:v1\/)?admin(?:\/|$)/.test(req.originalUrl);
-    if (adminRequest && (claims.aud !== 'admin' ||
-      !['ADMIN', 'SUPER_ADMIN', 'EDITOR', 'REVIEWER'].includes(user.role))) {
+    if (adminRequest && (claims.aud !== 'admin' || !ADMIN_ROLES.includes(user.role))) {
       return res.status(403).json({ message: 'Une session administrateur valide est requise.' });
     }
     // Read-only story preview: admins, editors and reviewers may open a part
@@ -25,7 +28,13 @@ async function authenticate(req, res, next) {
     if (claims.aud === 'admin' && !adminRequest && !previewRequest && !/\/auth\/me(?:\?|$)/.test(req.originalUrl)) {
       return res.status(403).json({ message: 'Cette session est réservée au sous-domaine administrateur.' });
     }
-    if (user.mustChangePassword && !/\/(?:auth\/me|superadmin\/change-password)(?:\?|$)/.test(req.originalUrl)) {
+    // Un compte marqué « mot de passe à changer » garde deux portes de sortie :
+    // `/auth/password/change` (lecteur) et `/admin/superadmin/change-password`
+    // (administrateur), qui lèvent le drapeau. Sans elles, le compte serait
+    // bloqué partout, sans aucun moyen de satisfaire l'exigence.
+    // `/auth/me` reste aussi ouvert pour que l'interface puisse guider.
+    if (user.mustChangePassword &&
+      !/\/(?:auth\/me|auth\/password\/change|superadmin\/change-password)(?:\?|$)/.test(req.originalUrl)) {
       return res.status(403).json({ message: 'Un changement de mot de passe est obligatoire avant de continuer.', code: 'PASSWORD_CHANGE_REQUIRED' });
     }
     req.user = user;

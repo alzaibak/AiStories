@@ -20,7 +20,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   api: { get: mocks.get, post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() }
 }));
 
-import { LandingPage } from '@/pages/stories/StoryPlatform';
+import { LandingPage } from '@/pages/stories/HomePage';
 
 const activeBox = {
   slug: 'ramadan-family-box',

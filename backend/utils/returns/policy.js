@@ -148,6 +148,11 @@ function normalizeSettings(row) {
 }
 
 async function getReturnPolicy() {
+  // Lecture pure : `findOrCreate` ouvrait une transaction (START TRANSACTION,
+  // SELECT, COMMIT) à chaque affichage alors que la ligne existe toujours
+  // (docs/rapidite-serveur.md, O7).
+  const existing = await ReturnPolicySettings.findOne({ where: { id: 1 } });
+  if (existing) return normalizeSettings(existing);
   const [row] = await ReturnPolicySettings.findOrCreate({
     where: { id: 1 },
     defaults: { id: 1 }

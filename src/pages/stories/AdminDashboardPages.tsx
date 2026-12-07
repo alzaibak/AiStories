@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
-import { BookOpen, CircleDollarSign, ClipboardList, Library, RefreshCw, ShieldCheck, Users } from 'lucide-react';
+import { BookOpen, CircleDollarSign, ClipboardList, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useStoryAuth } from '@/contexts/StoryAuthContext';
 import { api } from '@/lib/api';
-import { translateText, type SiteLanguage } from '@/lib/localization';
+import { useAdminLanguage } from '@/hooks/useLanguage';
+import { SITE_LANGUAGES, translateText as t, type SiteLanguage } from '@/lib/localization';
 
 type AdminStory = {
   id: number;
@@ -66,10 +67,6 @@ type AdminActionState = {
   setReloadKey: Dispatch<SetStateAction<number>>;
 };
 
-function useAdminLanguage() {
-  const { locale = 'ar' } = useParams();
-  return (['ar', 'en', 'fr'].includes(locale) ? locale : 'ar') as SiteLanguage;
-}
 async function deleteCollection(collection: AdminCollection, state: AdminActionState) {
   const { language, setBusyId, setError, setNotice, setReloadKey } = state;
   if (!window.confirm(t('هل تريد حذف هذه المجموعة الفارغة؟', language))) return;
@@ -85,10 +82,6 @@ async function deleteCollection(collection: AdminCollection, state: AdminActionS
   } finally {
     setBusyId(null);
   }
-}
-
-function t(text: string, language: SiteLanguage) {
-  return translateText(text, language);
 }
 
 async function deleteStory(story: AdminStory, state: AdminActionState) {
@@ -179,19 +172,42 @@ export function AdminDashboardPage() {
     return () => { active = false; };
   }, [isOwnerAdmin, isReviewer, language, reloadKey]);
 
-  const metrics = [
-    { label: 'القصص المنشورة', value: isReviewer ? null : data?.stories.filter((story) => story.status === 'published').length, icon: BookOpen, note: isReviewer ? 'بيانات القصص المنشورة غير متاحة لدور المراجع' : 'من مكتبة القصص' },
-    { label: 'المشتركون', value: data?.subscriptions?.length, icon: Users, note: 'حسابات الاشتراك' },
-    { label: 'طلبات الكتب', value: data?.orders?.length, icon: ClipboardList, note: 'إجمالي الطلبات' },
-    { label: 'طلبات اليوم', value: (data?.orders || []).filter((order) => new Date(order.createdAt).toDateString() === new Date().toDateString()).length, icon: ClipboardList, note: 'أُنشئت اليوم' },
-    { label: 'مدفوعات معلّقة', value: (data?.orders || []).filter((order) => ['pending', 'pending_payment'].includes(order.status || '')).length, icon: CircleDollarSign, note: 'بانتظار تأكيد Stripe' },
-    { label: 'مدفوعات فاشلة', value: (data?.orders || []).filter((order) => ['failed', 'expired', 'amount_mismatch'].includes(order.status || '')).length, icon: ClipboardList, note: 'تحتاج مراجعة' },
-    { label: 'بانتظار المراجعة', value: data?.stories.filter((story) => story.status === 'in_review').length, icon: ShieldCheck, note: 'قصص قيد المراجعة' },
-    { label: 'الإيرادات هذا الشهر', value: (data?.orders || []).filter((order) => ['paid', 'fulfilled'].includes(order.status || '')).reduce((sum, order) => sum + Number(order.paidAmount ?? order.total ?? 0), 0).toFixed(2), icon: CircleDollarSign, note: 'الطلبات المدفوعة' },
-    { label: 'التبرعات', value: null, icon: Library, note: 'لا تتوفر بيانات التبرعات في لوحة الإدارة بعد' },
-    { label: 'المسابقة النشطة', value: null, icon: ShieldCheck, note: 'لا تتوفر بيانات المسابقات في لوحة الإدارة بعد' }
-  ];
-  const recentOrders = (data?.orders || []).slice(0, 5);
+  const stories = data?.stories || [];
+  const orders = data?.orders || [];
+  const inReviewCount = stories.filter((story) => story.status === 'in_review').length;
+  const draftCount = stories.filter((story) => story.status === 'draft').length;
+  const publishedCount = stories.filter((story) => story.status === 'published').length;
+  const pendingPayments = orders.filter((order) => ['pending', 'pending_payment'].includes(order.status || '')).length;
+  const failedPayments = orders.filter((order) => ['failed', 'expired', 'amount_mismatch'].includes(order.status || '')).length;
+  const openReturns = returnStats?.openReturns ?? 0;
+  const metrics = isOwnerAdmin
+    ? [
+        { label: 'إجمالي الطلبات', value: orders.length, icon: ClipboardList, note: 'الكتب الورقية والإلكترونية' },
+        { label: 'مدفوعات معلّقة', value: pendingPayments, icon: CircleDollarSign, note: 'بانتظار تأكيد الدفع' },
+        { label: 'طلبات مفتوحة', value: openReturns, icon: RotateCcw, note: 'مرتجعات قيد المعالجة' }
+      ]
+    : isReviewer
+      ? [{ label: 'بانتظار المراجعة', value: inReviewCount, icon: ShieldCheck, note: 'قصص قيد المراجعة' }]
+      : [
+          { label: 'القصص المنشورة', value: publishedCount, icon: BookOpen, note: 'من مكتبة القصص' },
+          { label: 'المسودات', value: draftCount, icon: ClipboardList, note: 'قصص غير منشورة' },
+          { label: 'بانتظار المراجعة', value: inReviewCount, icon: ShieldCheck, note: 'قصص قيد المراجعة' }
+        ];
+  const reviewQueuePath = `/${locale}/admin/content/review-queue`;
+  const actions: Array<{ label: string; count: number; to: string }> = isReviewer
+    ? [{ label: 'قصص بانتظار المراجعة', count: inReviewCount, to: reviewQueuePath }]
+    : [
+        ...(isOwnerAdmin
+          ? [
+              { label: 'مدفوعات فاشلة', count: failedPayments, to: `/${locale}/admin/orders` },
+              { label: 'مدفوعات معلّقة', count: pendingPayments, to: `/${locale}/admin/orders` },
+              { label: 'طلبات مفتوحة', count: openReturns, to: `/${locale}/admin/shop/returns` }
+            ]
+          : [{ label: 'المسودات', count: draftCount, to: `/${locale}/admin/content/stories` }]),
+        { label: 'قصص بانتظار المراجعة', count: inReviewCount, to: isOwnerAdmin ? reviewQueuePath : `/${locale}/admin/content/stories` }
+      ];
+  const pendingActions = actions.filter((action) => action.count > 0);
+  const recentOrders = orders.slice(0, 5);
 
   return <div className="mx-auto max-w-7xl space-y-7">
     <header className="flex flex-wrap items-end justify-between gap-4">
@@ -205,6 +221,18 @@ export function AdminDashboardPage() {
       </button>
     </header>
     {error && <ErrorMessage message={error} language={language} />}
+    {!loading && !error && <section aria-label={t('ما يجب فعله الآن', language)} className="rounded-2xl border border-slate-200 bg-white p-5">
+      <h2 className="text-lg font-extrabold">{t('ما يجب فعله الآن', language)}</h2>
+      <p className="mt-1 text-xs text-slate-500">{t('كل عنصر يفتح القائمة المعنية.', language)}</p>
+      {pendingActions.length === 0
+        ? <p className="mt-4 rounded-xl bg-slate-50 p-4 text-sm text-slate-600">{t('لا يوجد عمل عاجل. تابع من القوائم أدناه.', language)}</p>
+        : <ul className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{pendingActions.map((item) => <li key={item.label}>
+            <Link to={item.to} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-800 hover:border-emerald-300 hover:bg-emerald-50">
+              <span>{t(item.label, language)}</span>
+              <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-900">{item.count}</span>
+            </Link>
+          </li>)}</ul>}
+    </section>}
     <section aria-label={t('ملخص المؤشرات', language)} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
       {metrics.map(({ label, value, icon: Icon, note }) => <article key={label} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex items-start justify-between gap-3">
@@ -245,7 +273,7 @@ export function AdminDashboardPage() {
       <section className="rounded-2xl border border-slate-200 bg-white p-5">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-lg font-extrabold">{t('القصص الأخيرة', language)}</h2>
-          <Link to={`/${locale}/admin/content/stories`} className="text-sm font-bold text-emerald-800 underline">{t('عرض الكل', language)}</Link>
+          <Link to={isReviewer ? reviewQueuePath : `/${locale}/admin/content/stories`} className="text-sm font-bold text-emerald-800 underline">{t('عرض الكل', language)}</Link>
         </div>
         {loading && <p role="status" className="mt-4 text-sm text-slate-500">{t('جارٍ التحميل…', language)}</p>}
         {!loading && !error && !data?.stories.length && <p className="mt-4 rounded-xl bg-slate-50 p-4 text-sm text-slate-600">{t('لا توجد قصص بعد.', language)}</p>}
@@ -589,7 +617,7 @@ export function AdminBooksPage() {
           <thead className="border-b border-slate-200 text-xs uppercase text-slate-500"><tr><th className="px-3 py-3">{t('العنوان', language)}</th><th className="px-3 py-3">{t('النوع', language)}</th><th className="px-3 py-3">{t('السعر', language)}</th><th className="px-3 py-3">{t('الحالة', language)}</th><th className="px-3 py-3">{t('الإجراءات', language)}</th></tr></thead>
           <tbody className="divide-y divide-slate-100">{visibleBooks.map((book) => <tr key={book.id}>
             <td className="px-3 py-4"><p className="font-bold">{book.title}</p>{book.description && <p className="mt-1 line-clamp-2 max-w-xs text-xs leading-5 text-slate-600">{book.description}</p>}<p dir="ltr" className="mt-1 text-xs text-slate-500">{book.slug}</p></td>
-            <td className="px-3 py-4">{t(book.format === 'ebook' ? 'إلكتروني' : 'ورقي', language)}{book.format === 'ebook' && !book.fileStorageKey && !Object.values(book.bookFiles || {}).some((entry) => entry?.key) && <p className="mt-1 text-xs text-amber-800">{t('ملف PDF غير مرفق', language)}</p>}{book.format === 'ebook' && <p className="mt-1 text-xs text-slate-500">{(['ar', 'en', 'fr'] as const).filter((code) => book.bookFiles?.[code]?.key || (code === 'ar' && book.fileStorageKey)).map((code) => ({ ar: 'العربية', en: 'English', fr: 'Français' })[code]).join(' · ')}</p>}</td>
+            <td className="px-3 py-4">{t(book.format === 'ebook' ? 'إلكتروني' : 'ورقي', language)}{book.format === 'ebook' && !book.fileStorageKey && !Object.values(book.bookFiles || {}).some((entry) => entry?.key) && <p className="mt-1 text-xs text-amber-800">{t('ملف PDF غير مرفق', language)}</p>}{book.format === 'ebook' && <p className="mt-1 text-xs text-slate-500">{SITE_LANGUAGES.filter((code) => book.bookFiles?.[code]?.key || (code === 'ar' && book.fileStorageKey)).map((code) => ({ ar: 'العربية', en: 'English', fr: 'Français' })[code]).join(' · ')}</p>}</td>
             <td className="px-3 py-4">{new Intl.NumberFormat(language, { style: 'currency', currency: book.currency }).format(Number(book.price))}</td>
             <td className="px-3 py-4"><span className={`rounded-full px-3 py-1 text-xs font-bold ${(book.status || (book.isPublished ? 'published' : 'draft')) === 'published' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'}`}>{(book.status || (book.isPublished ? 'published' : 'draft')) === 'archived' ? t('مؤرشفة', language) : (book.status || (book.isPublished ? 'published' : 'draft')) === 'published' ? t('منشورة', language) : t('مسودة', language)}</span></td>
             <td className="px-3 py-4"><div className="flex flex-wrap gap-3">
@@ -688,11 +716,3 @@ export function AdminReviewQueuePage() {
   </div>;
 }
 
-export function AdminModulePage({ title }: { title: string }) {
-  const language = useAdminLanguage();
-  return <div className="mx-auto max-w-4xl rounded-2xl border border-slate-200 bg-white p-8">
-    <p className="text-sm font-bold text-emerald-700">{t('لوحة الإدارة', language)}</p>
-    <h1 className="mt-2 text-3xl font-black">{t(title, language)}</h1>
-    <p className="mt-4 leading-7 text-slate-600">{t('هذه الصفحة غير مفعلة بعد. ستُضاف عند تنفيذ المرحلة الخاصة بها.', language)}</p>
-  </div>;
-}

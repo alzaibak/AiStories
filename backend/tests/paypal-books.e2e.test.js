@@ -1,5 +1,7 @@
 'use strict';
 
+const fetch = require('./support/localFetch');
+
 /**
  * Parcours PayPal du panier de livres, sans MySQL ni vrai PayPal.
  *
@@ -25,6 +27,8 @@ const JWT_SECRET = 'b'.repeat(64);
 const PAYPAL_WEBHOOK_ID = 'WH-BOOK-E2E';
 const READER_ID = 5;
 const ADMIN_ID = 9;
+const ADMIN2_ID = 13;
+const ADMIN3_ID = 14;
 
 /* ── Faux serveur PayPal local (PAYPAL_API_BASE) ────────────────────────── */
 
@@ -47,6 +51,8 @@ function startFakePaypal() {
   let orderSequence = 0;
   let captureSequence = 0;
   let refundSequence = 0;
+  let refundDelayMs = 0;
+  const refundWaiters = [];
   const orders = new Map();
   const refunds = [];
   let port = 0;
@@ -54,7 +60,7 @@ function startFakePaypal() {
   const server = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (chunk) => { raw += chunk; });
-    req.on('end', () => {
+    req.on('end', async () => {
       const method = req.method || 'GET';
       const url = req.url || '';
       const parse = () => {
@@ -128,6 +134,10 @@ function startFakePaypal() {
 
       const refundMatch = url.match(/^\/v2\/payments\/captures\/([^/]+)\/refund$/);
       if (refundMatch && method === 'POST') {
+        for (const notify of refundWaiters.splice(0)) notify();
+        if (refundDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, refundDelayMs));
+        }
         refundSequence += 1;
         const payload = parse();
         const refund = {
@@ -156,7 +166,14 @@ function startFakePaypal() {
   return new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => {
       port = server.address().port;
-      resolve({ server, orders, refunds, port });
+      resolve({
+        server,
+        orders,
+        refunds,
+        port,
+        setRefundDelay: (ms) => { refundDelayMs = Number(ms) || 0; },
+        waitForRefund: () => new Promise((resolve) => refundWaiters.push(resolve))
+      });
     });
   });
 }
@@ -174,8 +191,10 @@ function decorate(row) {
 
 function matchesWhere(row, where) {
   return Object.entries(where || {}).every(([key, value]) => {
-    if (value && typeof value === 'object' && Array.isArray(value[Op.in])) {
-      return value[Op.in].includes(row[key]);
+    if (value && typeof value === 'object') {
+      if (Array.isArray(value[Op.in])) return value[Op.in].includes(row[key]);
+      if (value[Op.ne] !== undefined) return row[key] !== value[Op.ne];
+      if (value[Op.lt] !== undefined) return row[key] < value[Op.lt];
     }
     return row[key] === value;
   });
@@ -192,6 +211,16 @@ function createMemoryModels() {
       id: ADMIN_ID, status: 'ACTIVE', role: 'ADMIN', tokenVersion: 0,
       emailVerifiedAt: new Date('2026-01-01T00:00:00Z'), email: 'admin@books.test',
       firstName: 'Admin', language: 'fr'
+    })],
+    [ADMIN2_ID, decorate({
+      id: ADMIN2_ID, status: 'ACTIVE', role: 'ADMIN', tokenVersion: 0,
+      emailVerifiedAt: new Date('2026-01-01T00:00:00Z'), email: 'admin2@books.test',
+      firstName: 'Second admin', language: 'fr'
+    })],
+    [ADMIN3_ID, decorate({
+      id: ADMIN3_ID, status: 'ACTIVE', role: 'SUPER_ADMIN', tokenVersion: 0,
+      emailVerifiedAt: new Date('2026-01-01T00:00:00Z'), email: 'admin3@books.test',
+      firstName: 'Third admin', language: 'fr'
     })]
   ]);
 
@@ -218,6 +247,17 @@ function createMemoryModels() {
   let orderSequence = 0;
   let itemSequence = 0;
 
+  // `SELECT ... FOR UPDATE` emulation: a locked findByPk waits until the
+  // transaction holding the order's lock commits or rolls back.
+  const orderLockTails = new Map();
+  const acquireOrderLock = (orderId) => {
+    const previous = orderLockTails.get(orderId) || Promise.resolve();
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    orderLockTails.set(orderId, previous.then(() => held));
+    return previous.then(() => release);
+  };
+
   const withItems = (order) => {
     order.items = orderItems.filter((item) => item.orderId === order.id);
     return order;
@@ -237,7 +277,11 @@ function createMemoryModels() {
       return row;
     },
     async findByPk(id, options = {}) {
-      const row = orders.find((order) => order.id === Number(id)) || null;
+      const numericId = Number(id);
+      if (options.lock && options.transaction) {
+        options.transaction.lockRelease = await acquireOrderLock(numericId);
+      }
+      const row = orders.find((order) => order.id === numericId) || null;
       return row && options.include ? withItems(row) : row;
     },
     async findOne({ where } = {}) {
@@ -337,12 +381,101 @@ function createMemoryModels() {
     }
   };
 
-  const fakeTransaction = () => ({
-    LOCK: { UPDATE: 'UPDATE' },
-    finished: false,
-    async commit() { this.finished = true; },
-    async rollback() { this.finished = true; }
-  });
+  const refundApprovals = [];
+  let refundApprovalSequence = 0;
+  let refundApprovalReadDelayMs = 0;
+  const orderRefundApprovals = {
+    rows: refundApprovals,
+    // `SELECT ... WHERE orderId = ? AND status = 'pending'`. The read delay is a
+    // test instrument: it widens the window so both approvals really load the
+    // same pending row before either of them claims it.
+    async findOne({ where } = {}) {
+      const row = refundApprovals.find((entry) => matchesWhere(entry, where)) || null;
+      const snapshot = row ? { ...row } : null;
+      if (refundApprovalReadDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, refundApprovalReadDelayMs));
+      }
+      return snapshot;
+    },
+    async create(values) {
+      refundApprovalSequence += 1;
+      const row = {
+        id: refundApprovalSequence,
+        status: 'pending',
+        createdAt: new Date(),
+        approvedAt: null,
+        approvedByAdminId: null,
+        executedAt: null,
+        failureReason: null,
+        ...values
+      };
+      refundApprovals.push(row);
+      return row;
+    },
+    // `UPDATE ... WHERE id = ? AND status = ?`: the status in the WHERE clause
+    // decides the winner, never the copy a request loaded before.
+    async update(values, { where } = {}) {
+      const row = refundApprovals.find((entry) => entry.id === Number(where?.id));
+      if (!row || row.status !== where?.status) return [0];
+      Object.assign(row, values);
+      return [1];
+    },
+    async findByPk(id) {
+      const row = refundApprovals.find((entry) => entry.id === Number(id));
+      return row ? { ...row } : null;
+    },
+    setReadDelay: (ms) => { refundApprovalReadDelayMs = Number(ms) || 0; }
+  };
+
+  // File d'e-mails : les webhooks mettent leurs e-mails en file dans leur
+  // transaction au lieu de les envoyer. Ce double rejoue immédiatement le
+  // processeur (utils/reminders.js) pour conserver les assertions de contenu.
+  const queuedEmails = [];
+  const scheduledRemindersModel = {
+    rows: queuedEmails,
+    async bulkCreate(rows) {
+      for (const row of rows) {
+        if (row.dedupeKey && queuedEmails.some((entry) => entry.dedupeKey === row.dedupeKey)) continue;
+        const stored = { id: queuedEmails.length + 1, status: 'pending', ...row };
+        queuedEmails.push(stored);
+        const { User } = require('../models');
+        const { sendTemplateEmail } = require('../utils/email');
+        const user = await User.findByPk(row.userId);
+        if (!user) continue;
+        await sendTemplateEmail({
+          templateCode: row.code,
+          to: user.email,
+          language: user.language,
+          variables: {
+            ...(row.metadata || {}),
+            firstName: user.firstName,
+            lastName: user.lastName,
+            email: user.email
+          },
+          purpose: `queue:${row.code}`
+        });
+        stored.status = 'sent';
+      }
+      return rows;
+    }
+  };
+
+  const fakeTransaction = () => {
+    const transaction = {
+      LOCK: { UPDATE: 'UPDATE' },
+      finished: false,
+      lockRelease: null,
+      releaseLock() {
+        if (!this.lockRelease) return;
+        const release = this.lockRelease;
+        this.lockRelease = null;
+        release();
+      },
+      async commit() { this.finished = true; this.releaseLock(); },
+      async rollback() { this.finished = true; this.releaseLock(); }
+    };
+    return transaction;
+  };
 
   return {
     users,
@@ -358,8 +491,17 @@ function createMemoryModels() {
     securityEventsModel,
     auditLogs,
     auditLogsModel,
+    refundApprovals,
+    orderRefundApprovals,
+    scheduledRemindersModel,
+    queuedEmails,
     fakeTransaction,
     returnPolicy: {
+      // `utils/returns/policy.js` lit d'abord la ligne (O7) : aucune ligne en
+      // mémoire, donc `findOrCreate` reste le chemin emprunté.
+      async findOne() {
+        return null;
+      },
       async findOrCreate() {
         return [{
           id: 1,
@@ -409,6 +551,7 @@ test('PayPal books: order, capture on return, signed webhook, mismatch and refun
   process.env.PAYPAL_WEBHOOK_ID = PAYPAL_WEBHOOK_ID;
   process.env.SECURITY_ALERT_EMAIL = 'security@books.test';
   process.env.REFUND_APPROVAL_THRESHOLD = '100';
+  delete process.env.STRIPE_SECRET_KEY;
 
   const fakePaypal = await startFakePaypal();
   process.env.PAYPAL_API_BASE = `http://127.0.0.1:${fakePaypal.port}`;
@@ -430,10 +573,13 @@ test('PayPal books: order, capture on return, signed webhook, mismatch and refun
   models.PaypalEvent = memory.paypalEventsModel;
   models.SecurityEvent = memory.securityEventsModel;
   models.AuditLog = memory.auditLogsModel;
+  models.OrderRefundApproval = memory.orderRefundApprovals;
   models.ReturnPolicySettings = memory.returnPolicy;
   models.StoreCart = { findOne: async () => null };
   models.StoreCartItem = { destroy: async () => 0 };
+  models.Donation = { findAll: async () => [], update: async () => 0 };
   models.sequelize.transaction = async () => memory.fakeTransaction();
+  models.ScheduledReminder = memory.scheduledRemindersModel;
 
   const email = require('../utils/email');
   const sentEmails = [];
@@ -467,6 +613,8 @@ test('PayPal books: order, capture on return, signed webhook, mismatch and refun
   };
   const readerHeaders = bearer(READER_ID);
   const adminHeaders = bearer(ADMIN_ID, 'admin');
+  const admin2Headers = bearer(ADMIN2_ID, 'admin');
+  const admin3Headers = bearer(ADMIN3_ID, 'admin');
 
   const request = async (path, { method = 'GET', body, rawBody, headers = {} } = {}) => {
     const finalHeaders = { ...headers };
@@ -567,7 +715,9 @@ test('PayPal books: order, capture on return, signed webhook, mismatch and refun
     assert.equal(memory.entitlements[0].resourceId, memory.book.id);
     assert.equal(memory.entitlements[0].contentLanguage, 'ar');
     assert.equal(memory.storeOrderEvents.rows.some((event) => event.type === 'payment_paid'), true);
-    assert.equal(sentEmails.some((message) => message.templateCode === 'order_confirmation'), true);
+    const confirmation = sentEmails.find((message) => message.templateCode === 'order_confirmation');
+    assert.ok(confirmation);
+    assert.match(confirmation.variables.actionUrl, /\/(ar|en|fr)\/orders\/\d+\/thank-you$/);
   });
 
   await t.test('a signed duplicate webhook settles once; a forged one is refused', async () => {
@@ -619,6 +769,60 @@ test('PayPal books: order, capture on return, signed webhook, mismatch and refun
     assert.ok(refundedEntitlement.revokedAt);
   });
 
+  await t.test('an unapproved PayPal order older than a day is canceled without capture', async () => {
+    const checkout = await checkoutBook('book-paypal-cancel');
+    assert.equal(checkout.status, 201, JSON.stringify(checkout.data));
+    const order = memory.storeOrders.rows.find((row) => row.id === checkout.data.orderId);
+    assert.ok(order);
+    const paypalOrder = fakePaypal.orders.get(order.paypalOrderId);
+    assert.equal(paypalOrder.status, 'CREATED');
+
+    const beforeEntitlements = memory.entitlements.length;
+    const beforeEmails = sentEmails.length;
+    await order.update({ createdAt: new Date(Date.now() - 25 * 60 * 60 * 1000) });
+
+    const reconciliation = await payments.reconcileStalePayments({ olderThanMinutes: 10 });
+    assert.equal(reconciliation.orders, 0);
+    assert.equal(reconciliation.donations, 0);
+    assert.equal(order.status, 'canceled');
+    assert.ok(order.canceledAt);
+    assert.equal(fakePaypal.orders.get(order.paypalOrderId).capture, null);
+    assert.equal(memory.entitlements.length, beforeEntitlements);
+    assert.equal(sentEmails.length, beforeEmails);
+    assert.equal(memory.storeOrderEvents.rows.some((entry) =>
+      entry.orderId === order.id && entry.type === 'order_canceled'), true);
+  });
+
+  await t.test('scheduled reconciliation captures an approved order whose webhook was lost', async () => {
+    const checkout = await checkoutBook('book-paypal-reconcile');
+    assert.equal(checkout.status, 201, JSON.stringify(checkout.data));
+    const order = memory.storeOrders.rows.find((row) => row.id === checkout.data.orderId);
+    assert.ok(order);
+    const approved = await fetch(
+      `http://127.0.0.1:${fakePaypal.port}/__test/approve/${encodeURIComponent(order.paypalOrderId)}`,
+      { method: 'POST' }
+    );
+    assert.equal(approved.status, 200);
+    assert.equal(order.status, 'pending_payment');
+    await order.update({ createdAt: new Date(Date.now() - 20 * 60 * 1000) });
+
+    const beforeEntitlements = memory.entitlements.length;
+    const beforeEmails = sentEmails.length;
+    const reconciliation = await payments.reconcileStalePayments({ olderThanMinutes: 10 });
+    assert.equal(reconciliation.orders, 1);
+    assert.equal(reconciliation.donations, 0);
+    assert.equal(order.status, 'fulfilled');
+    assert.match(order.paypalCaptureId, /^CAP-BOOK-/);
+    assert.ok(order.paidAt);
+    assert.equal(fakePaypal.orders.get(order.paypalOrderId).status, 'COMPLETED');
+    assert.equal(memory.entitlements.length, beforeEntitlements + 1);
+    assert.equal(memory.entitlements.at(-1).orderItemId, order.items[0].id);
+    assert.equal(memory.storeOrderEvents.rows.some((entry) =>
+      entry.orderId === order.id && entry.type === 'payment_paid'), true);
+    assert.equal(sentEmails.slice(beforeEmails).some((message) =>
+      message.templateCode === 'order_confirmation'), true);
+  });
+
   await t.test('a capture with a wrong amount is never credited', async () => {
     const checkout = await checkoutBook('book-paypal-mismatch');
     assert.equal(checkout.status, 201, JSON.stringify(checkout.data));
@@ -667,5 +871,188 @@ test('PayPal books: order, capture on return, signed webhook, mismatch and refun
     assert.equal(memory.entitlements.length, beforeEntitlements);
     assert.ok(memory.entitlements[0].revokedAt);
     assert.equal(memory.auditLogs.some((entry) => entry.action === 'REFUND_STORE_ORDER'), true);
+  });
+
+  await t.test('a partial PayPal refund then the remaining balance settles once', async () => {
+    const checkout = await checkoutBook('book-paypal-partial');
+    assert.equal(checkout.status, 201, JSON.stringify(checkout.data));
+    const order = memory.storeOrders.rows.find((row) => row.id === checkout.data.orderId);
+    assert.ok(order?.paypalOrderId);
+    const approved = await fetch(
+      `http://127.0.0.1:${fakePaypal.port}/__test/approve/${encodeURIComponent(order.paypalOrderId)}`,
+      { method: 'POST' }
+    );
+    assert.equal(approved.status, 200);
+    const captured = await request(`/api/v1/orders/${order.id}/status`, { headers: readerHeaders });
+    assert.equal(captured.status, 200, JSON.stringify(captured.data));
+    assert.equal(captured.data.order.status, 'fulfilled');
+    assert.ok(order.paypalCaptureId);
+    const entitlement = memory.entitlements.find((row) => row.orderItemId === order.items[0].id);
+    assert.ok(entitlement);
+
+    const partialEvent = {
+      id: `WH-PARTIAL-${order.id}`,
+      event_type: 'PAYMENT.CAPTURE.REFUNDED',
+      resource_type: 'refund',
+      create_time: new Date().toISOString(),
+      resource: {
+        id: `REF-WH-PARTIAL-${order.id}`,
+        status: 'COMPLETED',
+        amount: { value: '4.00', currency_code: 'EUR' },
+        links: [{
+          rel: 'up',
+          href: `http://127.0.0.1:${fakePaypal.port}/v2/payments/captures/${order.paypalCaptureId}`
+        }]
+      }
+    };
+    const partial = await sendWebhook(partialEvent, `trans-partial-${order.id}`);
+    assert.equal(partial.status, 200, JSON.stringify(partial.data));
+    assert.equal(order.status, 'partially_refunded');
+    assert.equal(Number(order.refundedAmount), 4);
+    assert.equal(entitlement.revokedAt, null);
+
+    const beforeRefunds = fakePaypal.refunds.length;
+    const response = await request(`/api/v1/admin/store-orders/${order.id}/refund`, {
+      method: 'POST',
+      headers: adminHeaders
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.equal(response.data.status, 'refunded');
+    assert.equal(fakePaypal.refunds.length, beforeRefunds + 1);
+    assert.equal(fakePaypal.refunds.at(-1).captureId, order.paypalCaptureId);
+    assert.equal(fakePaypal.refunds.at(-1).amount.value, '6.00');
+    assert.equal(order.status, 'refunded');
+    assert.equal(Number(order.refundedAmount), 10);
+    assert.ok(entitlement.revokedAt);
+
+    const second = await request(`/api/v1/admin/store-orders/${order.id}/refund`, {
+      method: 'POST',
+      headers: adminHeaders
+    });
+    assert.equal(second.status, 409);
+    assert.equal(second.data.code, 'ORDER_ALREADY_REFUNDED');
+    assert.equal(fakePaypal.refunds.length, beforeRefunds + 1);
+  });
+
+  await t.test('two concurrent admin refunds send the remaining balance only once', async () => {
+    const checkout = await checkoutBook('book-paypal-concurrent');
+    assert.equal(checkout.status, 201, JSON.stringify(checkout.data));
+    const order = memory.storeOrders.rows.find((row) => row.id === checkout.data.orderId);
+    assert.ok(order?.paypalOrderId);
+    const approved = await fetch(
+      `http://127.0.0.1:${fakePaypal.port}/__test/approve/${encodeURIComponent(order.paypalOrderId)}`,
+      { method: 'POST' }
+    );
+    assert.equal(approved.status, 200);
+    const captured = await request(`/api/v1/orders/${order.id}/status`, { headers: readerHeaders });
+    assert.equal(captured.status, 200, JSON.stringify(captured.data));
+    assert.equal(order.status, 'fulfilled');
+    assert.ok(order.paypalCaptureId);
+    assert.equal(Number(order.refundedAmount || 0), 0);
+
+    const beforeRefunds = fakePaypal.refunds.length;
+    // The first refund is held inside PayPal long enough for the second request
+    // to reach the order lock: without it both would read the same balance.
+    fakePaypal.setRefundDelay(150);
+    const refundArrived = fakePaypal.waitForRefund();
+    const first = request(`/api/v1/admin/store-orders/${order.id}/refund`, {
+      method: 'POST',
+      headers: adminHeaders
+    });
+    await refundArrived;
+    const second = request(`/api/v1/admin/store-orders/${order.id}/refund`, {
+      method: 'POST',
+      headers: adminHeaders
+    });
+    const [firstResponse, secondResponse] = await Promise.all([first, second]);
+    fakePaypal.setRefundDelay(0);
+
+    assert.deepEqual([firstResponse.status, secondResponse.status].sort(), [200, 409]);
+    const refused = firstResponse.status === 409 ? firstResponse : secondResponse;
+    assert.equal(refused.data.code, 'ORDER_ALREADY_REFUNDED');
+    assert.equal(fakePaypal.refunds.length, beforeRefunds + 1);
+    assert.equal(fakePaypal.refunds.at(-1).captureId, order.paypalCaptureId);
+    assert.equal(fakePaypal.refunds.at(-1).amount.value, '10.00');
+    assert.equal(order.status, 'refunded');
+    assert.equal(Number(order.refundedAmount), 10);
+    assert.equal(memory.storeOrderEvents.rows.filter((entry) =>
+      entry.orderId === order.id && entry.type === 'admin_refund').length, 1);
+  });
+
+  await t.test('two simultaneous approvals send a single PayPal refund', async () => {
+    // A paid order above the threshold: a single administrator can only open a
+    // pending approval, nothing reaches PayPal yet.
+    const order = await memory.storeOrders.create({
+      userId: READER_ID,
+      status: 'paid',
+      paymentProvider: 'paypal',
+      paypalOrderId: 'PAY-BOOK-APPROVAL',
+      paypalCaptureId: 'CAP-BOOK-APPROVAL',
+      currency: 'EUR',
+      total: '150.00',
+      paidAmount: '150.00',
+      refundedAmount: 0,
+      paidAt: new Date()
+    });
+    const beforeRefunds = fakePaypal.refunds.length;
+
+    const requested = await request(`/api/v1/admin/store-orders/${order.id}/refund`, {
+      method: 'POST',
+      headers: adminHeaders
+    });
+    assert.equal(requested.status, 202, JSON.stringify(requested.data));
+    assert.equal(requested.data.approvalRequired, true);
+    assert.equal(requested.data.refundId, null);
+    assert.equal(requested.data.approval.status, 'pending');
+    assert.equal(requested.data.approval.amount, '150.00');
+    assert.equal(requested.data.approval.requestedByAdminId, ADMIN_ID);
+    assert.equal(memory.refundApprovals.length, 1);
+    assert.equal(memory.refundApprovals[0].requestedByAdminId, ADMIN_ID);
+    assert.equal(order.status, 'paid', 'the request alone refunds nothing');
+    assert.equal(fakePaypal.refunds.length, beforeRefunds, 'the request never reaches PayPal');
+
+    // Both approvals load the same pending row: the conditional claim
+    // (UPDATE ... WHERE status = 'pending') alone decides the winner.
+    memory.orderRefundApprovals.setReadDelay(200);
+    fakePaypal.setRefundDelay(250);
+    const first = request(`/api/v1/admin/store-orders/${order.id}/refund/approval`, {
+      method: 'POST',
+      headers: admin2Headers,
+      body: { decision: 'approve' }
+    });
+    const second = request(`/api/v1/admin/store-orders/${order.id}/refund/approval`, {
+      method: 'POST',
+      headers: admin3Headers,
+      body: { decision: 'approve' }
+    });
+    const [firstResponse, secondResponse] = await Promise.all([first, second]);
+    memory.orderRefundApprovals.setReadDelay(0);
+    fakePaypal.setRefundDelay(0);
+
+    assert.deepEqual([firstResponse.status, secondResponse.status].sort(), [200, 409]);
+    const won = firstResponse.status === 200 ? firstResponse : secondResponse;
+    const lost = firstResponse.status === 409 ? firstResponse : secondResponse;
+    const winnerAdminId = firstResponse.status === 200 ? ADMIN2_ID : ADMIN3_ID;
+
+    assert.equal(won.data.status, 'refunded');
+    assert.match(won.data.refundId, /^REFUND-BOOK-/);
+    assert.equal(won.data.approvalId, requested.data.approval.id);
+    assert.equal(lost.data.code, 'REFUND_APPROVAL_NOT_PENDING');
+    assert.equal(lost.data.message, 'This refund is no longer awaiting approval.');
+
+    assert.equal(fakePaypal.refunds.length, beforeRefunds + 1, 'a single PayPal execution');
+    assert.equal(fakePaypal.refunds.at(-1).captureId, order.paypalCaptureId);
+    assert.equal(fakePaypal.refunds.at(-1).amount.value, '150.00');
+    assert.equal(fakePaypal.refunds.at(-1).amount.currency_code, 'EUR');
+    assert.equal(order.status, 'refunded');
+    assert.equal(Number(order.refundedAmount), 150);
+    assert.equal(memory.refundApprovals[0].status, 'executed');
+    assert.equal(memory.refundApprovals[0].approvedByAdminId, winnerAdminId);
+    assert.notEqual(memory.refundApprovals[0].approvedByAdminId, ADMIN_ID);
+    assert.equal(memory.refundApprovals[0].failureReason, null, 'the loser records no failure');
+    assert.equal(memory.storeOrderEvents.rows.filter((entry) =>
+      entry.orderId === order.id && entry.type === 'admin_refund').length, 1);
+    assert.equal(memory.auditLogs.filter((entry) =>
+      entry.action === 'REFUND_STORE_ORDER' && entry.entityId === String(order.id)).length, 1);
   });
 });

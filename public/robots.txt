@@ -1,14 +1,11 @@
-User-agent: Googlebot
-Allow: /
-
-User-agent: Bingbot
-Allow: /
-
-User-agent: Twitterbot
-Allow: /
-
-User-agent: facebookexternalhit
-Allow: /
+# robots.txt — n'empêche pas l'accès, seulement l'exploration.
+# Aucune adresse privée n'est listée ici : annoncer une surface sensible revient
+# à la cartographier, et un chemin interdit n'étant jamais exploré, un noindex
+# n'y serait jamais lu. Les pages privées portent donc l'en-tête
+# « X-Robots-Tag: noindex » (public/_headers) ; les zones sensibles restent
+# protégées côté serveur (authentification + rôles).
 
 User-agent: *
 Allow: /
+
+Sitemap: https://www.dipahnt.fr/sitemap.xml

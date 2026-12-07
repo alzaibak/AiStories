@@ -1,6 +1,6 @@
 # Retours et remboursements — checklist manuelle
 
-Prérequis : Stripe en mode test, `node scripts/seed-returns-demo.js` exécuté, compte `demo.returns@recis-islamiques.test` (mot de passe `DemoReader2026!`).
+Prérequis : Stripe en mode test, `node scripts/seed-returns-demo.js` exécuté, compte `demo.returns@recis-islamiques.test` (mot de passe : variable d’environnement `DEMO_SEED_PASSWORD`, non versionnée).
 
 ## Facturation et remboursement
 - [ ] Acheter le livre papier de démonstration (24,90 € + 4,90 €) avec une carte de test Stripe.

@@ -59,7 +59,7 @@ const paths = {
     post: operation('Créer une session de paiement pour un abonnement', { body: true })
   },
   '/donation-campaigns/{id}/checkout': {
-    post: operation('Créer un don ponctuel (carte ou PayPal) ou mensuel via Stripe', { body: true, ids: ['id'] })
+    post: operation('Créer un don ponctuel payé sur le site (carte Stripe intégrée ou PayPal) ou mensuel par carte', { body: true, ids: ['id'] })
   },
   '/gift-codes/redeem': {
     post: operation('Activer un code cadeau d’abonnement', { body: true })

@@ -2,9 +2,9 @@ const languages = new Set(['ar', 'en', 'fr']);
 
 const messages = {
   STORAGE_NOT_CONFIGURED: {
-    ar: 'التخزين الخاص غير مهيأ. اضبط STORAGE_DRIVER=local أو أكمِل إعداد S3_BUCKET.',
-    en: 'Private file storage is not configured. Set STORAGE_DRIVER=local or configure S3_BUCKET.',
-    fr: 'Le stockage privé n’est pas configuré. Définissez STORAGE_DRIVER=local ou configurez S3_BUCKET.'
+    ar: 'التخزين الخاص غير مهيأ. اضبط STORAGE_DRIVER=local.',
+    en: 'Private file storage is not configured. Set STORAGE_DRIVER=local.',
+    fr: 'Le stockage privé n’est pas configuré. Définissez STORAGE_DRIVER=local.'
   },
   UPLOAD_TOO_LARGE: {
     ar: 'حجم الملف يتجاوز الحد المسموح.',
@@ -15,6 +15,16 @@ const messages = {
     ar: 'تعذر التحقق من نوع الملف. ارفع PDF أو صورة مدعومة.',
     en: 'The file type could not be verified. Upload a PDF or supported image.',
     fr: 'Le type de fichier n’a pas pu être vérifié. Envoyez un PDF ou une image prise en charge.'
+  },
+  INVALID_PDF: {
+    ar: 'ملف PDF غير صالح أو تالف. أعد تصديره وحاول مجددًا.',
+    en: 'The PDF is unreadable or corrupted. Export it again and retry.',
+    fr: 'Le PDF est illisible ou corrompu. Réexportez le fichier et réessayez.'
+  },
+  STORAGE_QUOTA_EXCEEDED: {
+    ar: 'تم بلوغ حصة التخزين لهذا الحساب. المتبقي: {remaining}.',
+    en: 'This account has reached its storage quota. Remaining: {remaining}.',
+    fr: 'Le quota de stockage de ce compte est atteint. Restant : {remaining}.'
   },
   PART_NUMBER_CONFLICT: {
     ar: 'الجزء {partNumber} موجود بالفعل في هذه القصة. عدّل الجزء الموجود أو اختر رقمًا آخر.',
@@ -157,6 +167,9 @@ function isValidationError(error, status) {
 
 function errorStatus(error) {
   if (error?.status) return error.status;
+  // Multer signale un dépassement de taille par un code, sans statut HTTP :
+  // sans cette correspondance le client recevait un 500 au lieu d'un 413.
+  if (error?.code === 'LIMIT_FILE_SIZE') return 413;
   if (error?.name === 'SequelizeUniqueConstraintError') return 409;
   if (isValidationError(error, 400)) return 422;
   return 500;
@@ -194,16 +207,22 @@ function apiErrorResponse(error, language = 'ar') {
       structured.push({ field: 'slug', code: 'duplicate', message });
       fields.slug = message;
     }
-  } else if (isValidationError(error, status)) {
-    code = 'VALIDATION_FAILED';
-    message = translate(messages.VALIDATION_FAILED, language);
+  } else if (error?.code === 'STORAGE_QUOTA_EXCEEDED') {
+    code = 'STORAGE_QUOTA_EXCEEDED';
+    message = translate(messages.STORAGE_QUOTA_EXCEEDED, language)
+      .replace('{remaining}', error.remainingLabel || '0 o');
+    fields.file = message;
+    structured.push({ field: 'file', code: 'quota_exceeded', message });
   } else if (error?.code === 'STORAGE_NOT_CONFIGURED' || error?.code === 'UPLOAD_TOO_LARGE' ||
-    error?.code === 'INVALID_UPLOAD') {
+    error?.code === 'INVALID_UPLOAD' || error?.code === 'INVALID_PDF') {
     message = translate(messages[error.code], language);
     if (error.code !== 'STORAGE_NOT_CONFIGURED') {
       fields.file = message;
       structured.push({ field: 'file', code: error.code.toLowerCase(), message });
     }
+  } else if (isValidationError(error, status)) {
+    code = 'VALIDATION_FAILED';
+    message = translate(messages.VALIDATION_FAILED, language);
   } else if (error?.code === 'LIMIT_FILE_SIZE') {
     code = 'UPLOAD_TOO_LARGE';
     message = translate(messages.UPLOAD_TOO_LARGE, language);
@@ -229,7 +248,8 @@ function apiErrorResponse(error, language = 'ar') {
       ...(structured.length ? { errors: structured } : {}),
       ...(error?.suggestion ? { suggestion: error.suggestion } : {}),
       ...(error?.existingPart ? { existingPart: error.existingPart } : {}),
-      ...(error?.missing ? { missing: error.missing } : {})
+      ...(error?.missing ? { missing: error.missing } : {}),
+      ...(error?.quota ? { quota: error.quota } : {})
     }
   };
 }

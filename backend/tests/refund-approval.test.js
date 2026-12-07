@@ -5,6 +5,7 @@ const {
   requiresSecondApproval,
   assertSecondApprover,
   orderRefundableAmountMinor,
+  createRefundApprovalStore,
   requestRefundApproval,
   approveRefundApproval,
   rejectRefundApproval
@@ -193,8 +194,98 @@ test('un second administrateur peut rejeter la demande sans appeler Stripe', asy
   assert.deepEqual(store.calls.rejected, [{ approverId: otherAdmin.id, note: 'Montant contesté' }]);
 });
 
-test('le montant remboursable suit le montant encaissé puis le total', () => {
+function fakeApprovalModel() {
+  const rows = new Map([[77, {
+    id: 77,
+    status: 'pending',
+    requestedByAdminId: admin.id,
+    amount: '150.00'
+  }]]);
+  return {
+    rows,
+    // Comme `UPDATE ... WHERE status = ?` : zéro ligne touchée si le statut a
+    // changé entre la lecture et l'écriture.
+    async update(values, { where } = {}) {
+      const row = rows.get(where.id);
+      if (!row || row.status !== where.status) return [0];
+      Object.assign(row, values);
+      return [1];
+    },
+    async findByPk(id) {
+      const row = rows.get(Number(id));
+      return row ? { ...row } : null;
+    },
+    async findOne() {
+      return null;
+    },
+    async create() {
+      return null;
+    }
+  };
+}
+
+test('la revendication d’une approbation est atomique : un seul gagnant', async () => {
+  const model = fakeApprovalModel();
+  const store = createRefundApprovalStore(model);
+  const approverB = { id: 11, role: 'ADMIN' };
+
+  const [first, second] = await Promise.all([
+    store.markApproved({ id: 77 }, otherAdmin),
+    store.markApproved({ id: 77 }, approverB)
+  ]);
+
+  assert.equal([first, second].filter(Boolean).length, 1, 'une seule mise à jour conditionnelle gagne');
+  assert.equal(second, null, 'la revendication perdue ne renvoie aucune ligne');
+  assert.equal(model.rows.get(77).status, 'approved');
+  assert.equal(model.rows.get(77).approvedByAdminId, otherAdmin.id);
+});
+
+test('deux approbations simultanées n’exécutent le remboursement qu’une fois', async () => {
+  const model = fakeApprovalModel();
+  const store = createRefundApprovalStore(model);
+  const attempts = [];
+  let executions = 0;
+
+  const attempt = (approver) => approveRefundApproval({
+    store,
+    approval: { id: 77, status: 'pending', requestedByAdminId: admin.id },
+    approver,
+    execute: async () => {
+      executions += 1;
+      const mine = executions;
+      attempts.push(approver.id);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      if (mine > 1) {
+        const error = new Error('This order has already been fully refunded.');
+        error.code = 'ORDER_ALREADY_REFUNDED';
+        error.status = 409;
+        throw error;
+      }
+      return { id: order.id, status: 'refunded', refundId: 're_concurrent' };
+    }
+  });
+
+  const results = await Promise.allSettled([
+    attempt(otherAdmin),
+    attempt({ id: 11, role: 'ADMIN' })
+  ]);
+
+  const fulfilled = results.filter((entry) => entry.status === 'fulfilled');
+  const rejected = results.filter((entry) => entry.status === 'rejected');
+  assert.equal(fulfilled.length, 1);
+  assert.equal(rejected.length, 1);
+  assert.equal(rejected[0].reason.code, 'REFUND_APPROVAL_NOT_PENDING');
+  assert.equal(rejected[0].reason.status, 409);
+  assert.equal(attempts.length, 1, 'le perdant n’atteint jamais l’exécution');
+  assert.equal(model.rows.get(77).status, 'executed', 'la demande exécutée reste exécutée');
+  assert.equal(model.rows.get(77).failureReason, null, 'aucun échec n’est réenregistré après coup');
+});
+
+test('le montant remboursable déduit les remboursements du montant encaissé puis du total', () => {
   assert.equal(orderRefundableAmountMinor({ paidAmount: '150.00', total: '199.00' }), 15000);
   assert.equal(orderRefundableAmountMinor({ paidAmount: null, total: '24.90' }), 2490);
   assert.equal(orderRefundableAmountMinor({ paidAmount: '0.00', total: '0.00' }), null);
+  assert.equal(orderRefundableAmountMinor({ paidAmount: '150.00', refundedAmount: '50.00' }), 10000);
+  assert.equal(orderRefundableAmountMinor({ paidAmount: '150.00', refundedAmount: '150.00' }), null);
+  assert.equal(orderRefundableAmountMinor({ paidAmount: '150.00', refundedAmount: '200.00' }), null);
 });

@@ -16,7 +16,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   api: { get: mocks.get, post: vi.fn(), put: vi.fn() }
 }));
 
-import { ReaderPage } from '@/pages/stories/StoryPlatform';
+import { ReaderPage } from '@/pages/stories/ReaderPage';
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;

@@ -1,34 +1,29 @@
 const { randomUUID } = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const {
-  S3Client,
-  CopyObjectCommand,
-  DeleteObjectCommand,
-  GetObjectCommand,
-  HeadObjectCommand
-} = require('@aws-sdk/client-s3');
-const { createPresignedPost } = require('@aws-sdk/s3-presigned-post');
-const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 
 const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
-const SIGNED_URL_TTL_SECONDS = 300;
 const DEFAULT_LOCAL_DIRECTORY = path.join(__dirname, '..', 'private_uploads');
-let client;
 
 function storageConfigurationError() {
-  const error = new Error('Private file storage is not configured.');
+  const error = new Error('Private file storage must use the local driver.');
   error.status = 503;
   error.code = 'STORAGE_NOT_CONFIGURED';
   return error;
 }
 
+/**
+ * Le stockage est local uniquement : les fichiers privés vivent dans le
+ * dossier du projet (`private_uploads/` par défaut). Toute autre valeur de
+ * `STORAGE_DRIVER` est refusée explicitement pour qu'une ancienne
+ * configuration S3 ne bascule pas silencieusement ailleurs.
+ */
 function getStorageDriver() {
   const configuredDriver = process.env.STORAGE_DRIVER?.trim().toLowerCase();
-  if (configuredDriver && !['local', 's3'].includes(configuredDriver)) {
+  if (configuredDriver && configuredDriver !== 'local') {
     throw storageConfigurationError();
   }
-  return configuredDriver || (process.env.NODE_ENV === 'production' ? 's3' : 'local');
+  return 'local';
 }
 
 function getMaxDocumentBytes() {
@@ -43,46 +38,17 @@ function getLocalStorageDirectory() {
   return path.resolve(process.env.STORAGE_LOCAL_DIRECTORY || DEFAULT_LOCAL_DIRECTORY);
 }
 
-function getStorage() {
-  const driver = getStorageDriver();
-  if (driver === 'local') return { driver, directory: getLocalStorageDirectory() };
-
-  const bucket = process.env.S3_BUCKET;
-  if (!bucket) throw storageConfigurationError();
-
-  const accessKeyId = process.env.S3_ACCESS_KEY_ID;
-  const secretAccessKey = process.env.S3_SECRET_ACCESS_KEY;
-  if (Boolean(accessKeyId) !== Boolean(secretAccessKey)) throw storageConfigurationError();
-
-  if (!client) {
-    client = new S3Client({
-      region: process.env.S3_REGION || 'us-east-1',
-      ...(process.env.S3_ENDPOINT ? { endpoint: process.env.S3_ENDPOINT } : {}),
-      forcePathStyle: process.env.S3_FORCE_PATH_STYLE === 'true' || Boolean(process.env.S3_ENDPOINT),
-      ...(accessKeyId ? { credentials: { accessKeyId, secretAccessKey } } : {})
-    });
-  }
-  return { driver, client, bucket };
-}
-
-function storageKeyPrefix(driver, prefix) {
-  return `${driver === 'local' ? 'local/' : ''}${prefix}`;
-}
-
-function createDocumentKey(organizationId) {
-  return `private-documents/${organizationId}/${randomUUID()}`;
-}
-
-function createUploadKey(organizationId) {
-  return `private-document-uploads/${organizationId}/${randomUUID()}`;
+function storageKeyPrefix(prefix) {
+  getStorageDriver();
+  return `local/${prefix}`;
 }
 
 function createMediaUploadKey() {
-  return `${storageKeyPrefix(getStorageDriver(), 'private-story-media-uploads')}/${randomUUID()}`;
+  return `${storageKeyPrefix('private-story-media-uploads')}/${randomUUID()}`;
 }
 
 function createMediaKey() {
-  return `${storageKeyPrefix(getStorageDriver(), 'private-story-media')}/${randomUUID()}`;
+  return `${storageKeyPrefix('private-story-media')}/${randomUUID()}`;
 }
 
 function isLocalStorageKey(key) {
@@ -100,92 +66,55 @@ function localStoragePath(key) {
   return resolved;
 }
 
-async function createUploadForm({ key, mimeType, localUploadUrl }) {
-  const storage = getStorage();
-  if (storage.driver === 'local') {
-    if (!localUploadUrl) throw storageConfigurationError();
-    return { driver: 'local', url: localUploadUrl, fields: {} };
+async function createUploadForm({ localUploadUrl }) {
+  getStorageDriver();
+  if (!localUploadUrl) throw storageConfigurationError();
+  return { driver: 'local', url: localUploadUrl, fields: {} };
+}
+
+async function createMediaUploadForm(options) {
+  return createUploadForm(options);
+}
+
+async function promoteLocalFile({ sourceKey, destinationKey }) {
+  if (!isLocalStorageKey(sourceKey) || !isLocalStorageKey(destinationKey)) {
+    throw storageConfigurationError();
   }
-  return {
-    driver: 's3',
-    ...(await createPresignedPost(storage.client, {
-      Bucket: storage.bucket,
-      Key: key,
-      Expires: SIGNED_URL_TTL_SECONDS,
-      Fields: { 'Content-Type': mimeType },
-      Conditions: [['content-length-range', 1, getMaxDocumentBytes()]]
-    }))
-  };
+  const destinationPath = localStoragePath(destinationKey);
+  await fs.promises.mkdir(path.dirname(destinationPath), { recursive: true });
+  await fs.promises.rename(localStoragePath(sourceKey), destinationPath);
 }
 
-async function createMediaUploadForm({ key, mimeType, localUploadUrl }) {
-  return createUploadForm({ key, mimeType, localUploadUrl });
+async function promoteUploadedDocument({ sourceKey, destinationKey }) {
+  return promoteLocalFile({ sourceKey, destinationKey });
 }
 
-async function promoteUploadedDocument({ sourceKey, destinationKey, etag }) {
-  const storage = getStorage();
-  if (isLocalStorageKey(sourceKey) && isLocalStorageKey(destinationKey)) {
-    const destinationPath = localStoragePath(destinationKey);
-    await fs.promises.mkdir(path.dirname(destinationPath), { recursive: true });
-    await fs.promises.rename(localStoragePath(sourceKey), destinationPath);
-    return;
-  }
-  return storage.client.send(new CopyObjectCommand({
-    Bucket: storage.bucket,
-    Key: destinationKey,
-    CopySource: `${storage.bucket}/${sourceKey}`,
-    CopySourceIfMatch: etag,
-    MetadataDirective: 'COPY'
-  }));
+async function promoteUploadedMedia({ sourceKey, destinationKey }) {
+  return promoteLocalFile({ sourceKey, destinationKey });
 }
 
-async function promoteUploadedMedia({ sourceKey, destinationKey, etag }) {
-  const storage = getStorage();
-  if (isLocalStorageKey(sourceKey) && isLocalStorageKey(destinationKey)) {
-    const destinationPath = localStoragePath(destinationKey);
-    await fs.promises.mkdir(path.dirname(destinationPath), { recursive: true });
-    await fs.promises.rename(localStoragePath(sourceKey), destinationPath);
-    return;
-  }
-  return storage.client.send(new CopyObjectCommand({
-    Bucket: storage.bucket,
-    Key: destinationKey,
-    CopySource: `${storage.bucket}/${sourceKey}`,
-    CopySourceIfMatch: etag,
-    MetadataDirective: 'COPY'
-  }));
-}
-
+/**
+ * Supprime un objet local. Les clés qui ne sont pas préfixées `local/` (données
+ * héritées d'un ancien stockage distant) sont ignorées : il n'existe plus de
+ * moyen de les supprimer ici, et les faire échouer remplirait la file de
+ * réessai sans jamais aboutir.
+ */
 async function deleteDocumentObject(key) {
-  if (isLocalStorageKey(key)) {
-    await fs.promises.rm(localStoragePath(key), { force: true });
-    return;
-  }
-  const storage = getStorage();
-  return storage.client.send(new DeleteObjectCommand({ Bucket: storage.bucket, Key: key }));
+  if (!isLocalStorageKey(key)) return false;
+  await fs.promises.rm(localStoragePath(key), { force: true });
+  return true;
 }
 
-async function createDownloadUrl({ key, fileName, mimeType }) {
-  const storage = getStorage();
-  if (isLocalStorageKey(key)) throw storageConfigurationError();
-  const safeName = fileName.replace(/[\r\n"]/g, '_').replace(/[^\x20-\x7E]/g, '_');
-  return getSignedUrl(storage.client, new GetObjectCommand({
-    Bucket: storage.bucket,
-    Key: key,
-    ResponseContentDisposition: `attachment; filename="${safeName || 'document'}"`,
-    ResponseContentType: mimeType
-  }), { expiresIn: SIGNED_URL_TTL_SECONDS });
+async function readDocumentObject(key) {
+  if (!isLocalStorageKey(key)) throw storageConfigurationError();
+  return fs.promises.readFile(localStoragePath(key));
 }
 
-async function createMediaUrl({ key, mimeType }) {
-  const storage = getStorage();
-  if (isLocalStorageKey(key)) throw storageConfigurationError();
-  return getSignedUrl(storage.client, new GetObjectCommand({
-    Bucket: storage.bucket,
-    Key: key,
-    ResponseContentDisposition: 'inline',
-    ...(mimeType ? { ResponseContentType: mimeType } : {})
-  }), { expiresIn: SIGNED_URL_TTL_SECONDS });
+async function writeDocumentObject({ key, buffer }) {
+  if (!isLocalStorageKey(key)) throw storageConfigurationError();
+  const target = localStoragePath(key);
+  await fs.promises.mkdir(path.dirname(target), { recursive: true });
+  await fs.promises.writeFile(target, buffer);
 }
 
 function getLocalUploadDirectory() {
@@ -246,34 +175,19 @@ async function storeLocalUploadFile({ sourcePath, key }) {
 }
 
 async function getDocumentMetadata(key) {
-  const storage = getStorage();
-  if (isLocalStorageKey(key)) {
-    const filePath = localStoragePath(key);
-    const stat = await fs.promises.stat(filePath);
-    const detectedContentType = detectedMimeType(filePath);
-    return {
-      ContentLength: stat.size,
-      ContentType: detectedContentType,
-      DetectedContentType: detectedContentType,
-      ETag: `"${stat.size}-${stat.mtimeMs}"`
-    };
-  }
-  const metadata = await storage.client.send(new HeadObjectCommand({ Bucket: storage.bucket, Key: key }));
-  if (Number(metadata.ContentLength) < 5) return { ...metadata, DetectedContentType: null };
-  const response = await storage.client.send(new GetObjectCommand({
-    Bucket: storage.bucket,
-    Key: key,
-    Range: 'bytes=0-11'
-  }));
-  const signature = Buffer.from(await response.Body.transformToByteArray());
-  return { ...metadata, DetectedContentType: detectMimeType(signature) };
+  const filePath = localStoragePath(key);
+  const stat = await fs.promises.stat(filePath);
+  const detectedContentType = detectedMimeType(filePath);
+  return {
+    ContentLength: stat.size,
+    ContentType: detectedContentType,
+    DetectedContentType: detectedContentType,
+    ETag: `"${stat.size}-${stat.mtimeMs}"`
+  };
 }
 
 module.exports = {
   MAX_DOCUMENT_BYTES,
-  SIGNED_URL_TTL_SECONDS,
-  createDocumentKey,
-  createUploadKey,
   createMediaUploadKey,
   createMediaKey,
   createUploadForm,
@@ -282,8 +196,8 @@ module.exports = {
   promoteUploadedDocument,
   promoteUploadedMedia,
   deleteDocumentObject,
-  createDownloadUrl,
-  createMediaUrl,
+  readDocumentObject,
+  writeDocumentObject,
   getStorageDriver,
   getMaxDocumentBytes,
   getLocalStorageDirectory,

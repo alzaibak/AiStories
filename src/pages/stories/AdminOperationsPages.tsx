@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { useParams } from 'react-router-dom';
 import { useStoryAuth } from '@/contexts/StoryAuthContext';
 import { api } from '@/lib/api';
-import { translateText, type SiteLanguage } from '@/lib/localization';
+import { useAdminLanguage } from '@/hooks/useLanguage';
+import { SITE_LANGUAGES, translateText as t, type SiteLanguage } from '@/lib/localization';
 
 type Language = SiteLanguage;
-const languages: Language[] = ['ar', 'en', 'fr'];
+const languages: Language[] = SITE_LANGUAGES;
 const fieldClass = 'mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5';
 const cardClass = 'rounded-2xl border border-slate-200 bg-white p-5';
 const blankLocalized = () => ({
@@ -23,15 +23,6 @@ const blankMailText = () => ({
   en: { subject: '', body: '' },
   fr: { subject: '', body: '' }
 });
-
-function useAdminLanguage() {
-  const { locale = 'ar' } = useParams();
-  return (['ar', 'en', 'fr'].includes(locale) ? locale : 'ar') as Language;
-}
-
-function t(text: string, language: Language) {
-  return translateText(text, language);
-}
 
 function AdminPage({ title, children }: { title: string; children: React.ReactNode }) {
   const language = useAdminLanguage();

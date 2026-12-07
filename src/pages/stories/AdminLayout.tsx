@@ -10,7 +10,6 @@ import {
   ChevronRight,
   CircleDollarSign,
   ClipboardList,
-  CreditCard,
   Gift,
   Heart,
   Home,
@@ -24,7 +23,6 @@ import {
   RotateCcw,
   ScrollText,
   Search,
-  Settings,
   ShieldCheck,
   ShoppingBag,
   Tag,
@@ -33,7 +31,7 @@ import {
 } from 'lucide-react';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useStoryAuth } from '@/contexts/StoryAuthContext';
-import { translateText, type SiteLanguage } from '@/lib/localization';
+import { isSiteLanguage, translateText, type SiteLanguage } from '@/lib/localization';
 import { FormErrorSummary, type FormFieldError } from '@/lib/adminFormErrors';
 
 type AdminLanguage = SiteLanguage;
@@ -44,7 +42,6 @@ const navigation: Array<{
     label: string;
     to: string;
     icon: typeof Home;
-    disabled?: boolean;
   }>;
 }> = [
   {
@@ -59,7 +56,7 @@ const navigation: Array<{
       { label: 'الاختبارات', to: 'content/quizzes', icon: CircleHelp },
       { label: 'الفيديوهات', to: 'content/videos', icon: Video },
       { label: 'مكتبة الوسائط', to: 'content/media', icon: Image },
-      { label: 'طلبات القصص', to: 'content/requests', icon: MessageSquare },
+      { label: 'اقتراحات القصص', to: 'content/requests', icon: MessageSquare },
       { label: 'قائمة المراجعة', to: 'content/review-queue', icon: ShieldCheck }
     ]
   },
@@ -84,10 +81,9 @@ const navigation: Array<{
   {
     title: 'المال',
     links: [
-      { label: 'الباقات والمشتركون', to: 'subscriptions', icon: CircleDollarSign },
-      { label: 'مدفوعات Stripe', to: 'money/payments', icon: CreditCard },
+      { label: 'الاشتراكات', to: 'subscriptions', icon: CircleDollarSign },
       { label: 'التبرعات والحملات', to: 'money/donations', icon: Heart },
-      { label: 'الرموز الترويجية والهدايا', to: 'money/promo-codes', icon: Tag }
+      { label: 'رموز الخصم والهدايا', to: 'money/promo-codes', icon: Tag }
     ]
   },
   {
@@ -95,7 +91,6 @@ const navigation: Array<{
     links: [
       { label: 'المستخدمون والأدوار', to: 'system/users', icon: Users },
       { label: 'التذكيرات والقوالب', to: 'system/emails', icon: Mail },
-      { label: 'إعدادات النظام', to: 'system', icon: Settings },
       { label: 'سجل الأمان', to: 'system/security', icon: ShieldCheck },
       { label: 'سياسة التصوير والمراجعة', to: 'system/policy', icon: ScrollText }
     ]
@@ -111,7 +106,7 @@ const knownRoutes: Array<{ path: string; label: string }> = [
   { path: '/admin/content/videos', label: 'الفيديوهات' },
   { path: '/admin/content/media', label: 'مكتبة الوسائط' },
   { path: '/admin/content/review-queue', label: 'قائمة المراجعة' },
-  { path: '/admin/content/requests', label: 'طلبات القصص' },
+  { path: '/admin/content/requests', label: 'اقتراحات القصص' },
   { path: '/admin/community/badges', label: 'الشارات والشهادات' },
   { path: '/admin/community/reviews', label: 'مراجعة التقييمات' },
   { path: '/admin/community/events', label: 'المسابقات والفعاليات' },
@@ -121,16 +116,14 @@ const knownRoutes: Array<{ path: string; label: string }> = [
   { path: '/admin/shop/returns/settings', label: 'سياسة الإرجاع' },
   { path: '/admin/shop/returns', label: 'المرتجعات والاستردادات' },
   { path: '/admin/orders', label: 'الطلبات' },
-  { path: '/admin/money/payments', label: 'مدفوعات Stripe' },
   { path: '/admin/money/donations', label: 'التبرعات والحملات' },
   { path: '/admin/money/promo-codes', label: 'رموز الخصم والهدايا' },
-  { path: '/admin/subscriptions', label: 'المشتركون والاشتراكات' },
+  { path: '/admin/subscriptions', label: 'الاشتراكات' },
   { path: '/admin/system/users', label: 'المستخدمون والأدوار' },
   { path: '/admin/system/change-password', label: 'تغيير كلمة المرور' },
   { path: '/admin/system/emails', label: 'التذكيرات والقوالب' },
   { path: '/admin/system/security', label: 'سجل الأمان' },
-  { path: '/admin/system/policy', label: 'سياسة التصوير والمراجعة' },
-  { path: '/admin/system', label: 'إعدادات النظام' }
+  { path: '/admin/system/policy', label: 'سياسة التصوير والمراجعة' }
 ];
 
 function localizedText(text: string, language: AdminLanguage) {
@@ -139,7 +132,7 @@ function localizedText(text: string, language: AdminLanguage) {
 
 export default function AdminLayout() {
   const { locale = 'ar' } = useParams();
-  const language = (['ar', 'en', 'fr'].includes(locale) ? locale : 'ar') as AdminLanguage;
+  const language = isSiteLanguage(locale) ? locale : 'ar';
   const isRtl = language === 'ar';
   const { user, isLoading, logout } = useStoryAuth();
   const location = useLocation();
@@ -263,14 +256,8 @@ export default function AdminLayout() {
       {visibleNavigation.map((group) => <section key={group.title}>
         {!sidebarCollapsed && <h2 className="mb-2 px-3 text-xs font-bold uppercase tracking-wider text-emerald-200/70">{localizedText(group.title, language)}</h2>}
         <div className="space-y-1">
-          {group.links.map(({ label, to, icon: Icon, disabled }) => {
+          {group.links.map(({ label, to, icon: Icon }) => {
             const destination = `${basePath}${to ? `/${to}` : ''}`;
-            if (disabled) {
-              return <span key={to} title={localizedText('غير متاح بعد', language)} className={`flex cursor-not-allowed items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-white/40 ${sidebarCollapsed ? 'justify-center' : ''}`}>
-                <Icon size={18} aria-hidden="true" />
-                {!sidebarCollapsed && <span>{localizedText(label, language)} · {localizedText('قريبًا', language)}</span>}
-              </span>;
-            }
             return <NavLink
               key={to}
               end={!to}

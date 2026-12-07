@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { StoryAuthProvider } from '@/contexts/StoryAuthContext';
 import { ScrollToTop } from '@/components/ScrollToTop';
+import { isSiteLanguage } from '@/lib/localization';
 import NotFound from '@/pages/NotFound';
 import AdminContentPage from '@/pages/stories/AdminContentPage';
 import { AdminBadgesPage, AdminReviewsPage, AdminStoryRequestsPage } from '@/pages/stories/AdminCommunityPages';
@@ -21,7 +22,7 @@ import {
   AdminBooksPage,
   AdminCollectionsPage,
   AdminDashboardPage,
-  AdminModulePage,
+
   AdminReviewQueuePage,
   AdminStoriesPage
 } from '@/pages/stories/AdminDashboardPages';
@@ -36,10 +37,15 @@ import {
 function AdminLocaleRoutes() {
   const { locale = '' } = useParams();
   const location = useLocation();
-  if (!['fr', 'en', 'ar'].includes(locale)) {
+  if (!isSiteLanguage(locale)) {
     return <Navigate to={`/ar/admin${location.pathname === '/' ? '' : location.pathname}${location.search}`} replace />;
   }
   return <Outlet />;
+}
+
+function AdminRedirect({ to }: { to: string }) {
+  const { locale = 'ar' } = useParams();
+  return <Navigate to={`/${locale}${to}`} replace />;
 }
 
 export default function AdminApp() {
@@ -86,7 +92,7 @@ export default function AdminApp() {
               <Route path="shop/returns/settings" element={<AdminReturnSettingsPage />} />
               <Route path="shop/returns/:returnId" element={<AdminReturnDetailPage />} />
               <Route path="orders" element={<AdminStoreOrdersPage />} />
-              <Route path="money/payments" element={<AdminStoreOrdersPage />} />
+              <Route path="money/payments" element={<AdminRedirect to="/admin/orders" />} />
               <Route path="money/donations" element={<AdminDonationsPage />} />
               <Route path="money/promo-codes" element={<AdminPromoCodesPage />} />
               <Route path="subscriptions" element={<AdminSubscriptionsPage />} />
@@ -95,7 +101,7 @@ export default function AdminApp() {
               <Route path="system/emails" element={<AdminEmailTemplatesPage />} />
               <Route path="system/policy" element={<AdminPolicyPage />} />
               <Route path="system/security" element={<AdminSecurityLogPage />} />
-              <Route path="system" element={<AdminModulePage title="إعدادات النظام" />} />
+              <Route path="system" element={<AdminRedirect to="/admin" />} />
               <Route path="*" element={<NotFound />} />
             </Route>
             <Route path="*" element={<NotFound />} />

@@ -196,6 +196,19 @@ test('a validated payment removes purchased books from the cart in the same tran
 test('reconciliation settles a paid session when the webhook never arrived', async (context) => {
   const order = fakeOrder();
   patchModels(context, { order });
+  // Une commande récupérée sans webhook reçoit elle aussi sa confirmation.
+  const queued = [];
+  const originalUser = models.User.findByPk;
+  const originalBulkCreate = models.ScheduledReminder.bulkCreate;
+  models.User.findByPk = async () => ({
+    id: 7, email: 'reader@example.test', language: 'fr', firstName: 'Amina', lastName: 'B.'
+  });
+  models.ScheduledReminder.bulkCreate = async (rows) => { queued.push(...rows); return rows; };
+  context.after(() => {
+    models.User.findByPk = originalUser;
+    models.ScheduledReminder.bulkCreate = originalBulkCreate;
+  });
+
   const fakeStripe = {
     checkout: { sessions: { retrieve: async () => paidSession() } }
   };
@@ -203,4 +216,9 @@ test('reconciliation settles a paid session when the webhook never arrived', asy
   assert.equal(result.reconciled, true);
   assert.equal(order.status, 'fulfilled');
   assert.ok(order.updates.some((entry) => entry.status === 'paid'));
+
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0].code, 'order_confirmation');
+  assert.equal(queued[0].dedupeKey, 'order-confirmation:42:7');
+  assert.equal(queued[0].userId, 7);
 });

@@ -62,20 +62,30 @@ function captureMatchesOrder(capture, order) {
   return { matches: true, ...details };
 }
 
-/** A refund event is full when it returns at least the amount paid. */
+/** Amount already refunded on the order, in minor units. */
+function orderRefundedMinor(order) {
+  const value = Number(order?.refundedAmount ?? 0);
+  if (!Number.isFinite(value) || value < 0) return null;
+  return Math.round(value * 100);
+}
+
+/** A refund event is full when its running total returns the amount paid. */
 function refundIsFull(refund, order) {
   const paidMinor = order?.paidAmount
     ? (() => {
       try { return toMinorUnits(order.paidAmount, String(order.currency).toUpperCase()); } catch { return null; }
     })()
     : orderTotalMinor(order);
-  const { minor: refundedMinor } = captureAmount(refund);
-  return paidMinor !== null && refundedMinor !== null && refundedMinor >= paidMinor;
+  const { minor: refundMinor } = captureAmount(refund);
+  const previousMinor = orderRefundedMinor(order);
+  return paidMinor !== null && refundMinor !== null && previousMinor !== null &&
+    previousMinor + refundMinor >= paidMinor;
 }
 
 module.exports = {
   storeOrderIdFromCapture,
   captureIdFromRefund,
   captureMatchesOrder,
-  refundIsFull
+  refundIsFull,
+  orderRefundedMinor
 };

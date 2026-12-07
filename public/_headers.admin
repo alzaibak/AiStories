@@ -1,0 +1,33 @@
+# En-têtes HTTP de la SPA d'administration — copié dans dist-admin/_headers par
+# `npm run build:admin` (plugin `admin-security-files`, vite.admin.config.ts).
+# Format Netlify / Cloudflare Pages : bloc « motif d'URL » puis « Nom: valeur ».
+# Référence : docs/securite-http.md § 3.3.
+#
+# Remplacer https://api.dipahnt.fr par l'origine réelle de l'API.
+#
+# Politique plus stricte que celle du site public : aucun lecteur vidéo tiers,
+# aucun paiement embarqué (payment=() et pas de frame-src externe).
+#
+# CSP en Report-Only : elle n'est pas encore appliquée. Les violations sont
+# collectées par POST /api/v1/csp-report (backend/routes/cspReports.js).
+# Renommer la directive en Content-Security-Policy après 2 semaines de rapports
+# propres et les tests de recette.
+
+/*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), payment=(), interest-cohort=()
+  Cross-Origin-Opener-Policy: same-origin
+  X-Frame-Options: DENY
+  Content-Security-Policy-Report-Only: default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://api.dipahnt.fr; font-src 'self'; connect-src 'self' https://api.dipahnt.fr; media-src 'self' blob: https://api.dipahnt.fr; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests; report-uri https://api.dipahnt.fr/api/v1/csp-report
+
+# index.admin.html ne doit jamais être mis en cache : un déploiement doit être
+# visible immédiatement. Les assets portent un hash dans leur nom et sont immuables.
+/
+  Cache-Control: public, max-age=0, must-revalidate
+/index.admin.html
+  Cache-Control: public, max-age=0, must-revalidate
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

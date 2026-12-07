@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Plan du site : pages publiques des trois langues. Les URL d'histoires,
+     de livres et de campagnes (slugs en base) demandent un sitemap généré
+     au build ; ce fichier couvre les pages fixes. Aucune URL privée ici. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://www.dipahnt.fr/ar</loc></url>
+  <url><loc>https://www.dipahnt.fr/ar/stories</loc></url>
+  <url><loc>https://www.dipahnt.fr/ar/books</loc></url>
+  <url><loc>https://www.dipahnt.fr/ar/mystery-box</loc></url>
+  <url><loc>https://www.dipahnt.fr/ar/donations</loc></url>
+  <url><loc>https://www.dipahnt.fr/ar/events</loc></url>
+  <url><loc>https://www.dipahnt.fr/ar/pricing</loc></url>
+  <url><loc>https://www.dipahnt.fr/ar/policy</loc></url>
+  <url><loc>https://www.dipahnt.fr/ar/policy/sources</loc></url>
+  <url><loc>https://www.dipahnt.fr/ar/policy/depiction</loc></url>
+  <url><loc>https://www.dipahnt.fr/ar/policy/returns</loc></url>
+
+  <url><loc>https://www.dipahnt.fr/en</loc></url>
+  <url><loc>https://www.dipahnt.fr/en/stories</loc></url>
+  <url><loc>https://www.dipahnt.fr/en/books</loc></url>
+  <url><loc>https://www.dipahnt.fr/en/mystery-box</loc></url>
+  <url><loc>https://www.dipahnt.fr/en/donations</loc></url>
+  <url><loc>https://www.dipahnt.fr/en/events</loc></url>
+  <url><loc>https://www.dipahnt.fr/en/pricing</loc></url>
+  <url><loc>https://www.dipahnt.fr/en/policy</loc></url>
+  <url><loc>https://www.dipahnt.fr/en/policy/sources</loc></url>
+  <url><loc>https://www.dipahnt.fr/en/policy/depiction</loc></url>
+  <url><loc>https://www.dipahnt.fr/en/policy/returns</loc></url>
+
+  <url><loc>https://www.dipahnt.fr/fr</loc></url>
+  <url><loc>https://www.dipahnt.fr/fr/stories</loc></url>
+  <url><loc>https://www.dipahnt.fr/fr/books</loc></url>
+  <url><loc>https://www.dipahnt.fr/fr/mystery-box</loc></url>
+  <url><loc>https://www.dipahnt.fr/fr/donations</loc></url>
+  <url><loc>https://www.dipahnt.fr/fr/events</loc></url>
+  <url><loc>https://www.dipahnt.fr/fr/pricing</loc></url>
+  <url><loc>https://www.dipahnt.fr/fr/policy</loc></url>
+  <url><loc>https://www.dipahnt.fr/fr/policy/sources</loc></url>
+  <url><loc>https://www.dipahnt.fr/fr/policy/depiction</loc></url>
+  <url><loc>https://www.dipahnt.fr/fr/policy/returns</loc></url>
+</urlset>

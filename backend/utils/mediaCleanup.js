@@ -3,10 +3,11 @@ const path = require('path');
 const { Op } = require('sequelize');
 const defaultModels = require('../models');
 const { deleteDocumentObject: defaultDeleteDocumentObject } = require('./documentStorage');
+const { enqueueDeletionJob: defaultEnqueueDeletionJob } = require('./deletionJobs');
 const { PUBLIC_DIRECTORY: DEFAULT_PUBLIC_DIRECTORY } = require('./publicImages');
 const { SAMPLE_EBOOK_STORAGE_KEY } = require('./sampleEbook');
 
-const PUBLIC_ASSET_PATTERN = /\/uploads\/public\/covers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:-[^/?#]*)?\.(?:webp|jpe?g|png)/i;
+const PUBLIC_ASSET_PATTERN = /\/uploads\/public\/covers\/(?:[A-Za-z0-9._-]+\/)*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:-[^/?#]*)?\.(?:webp|jpe?g|png)/i;
 
 /**
  * Every model field that can contain a public `/uploads/public/covers/...`
@@ -65,6 +66,26 @@ function parseVariants(value) {
   return [];
 }
 
+/**
+ * Liste récursivement les fichiers de `covers/`, y compris dans les dossiers
+ * `covers/<entité>/<id>/`. Les entrées texte (systèmes de fichiers simulés)
+ * sont traitées comme des fichiers à la racine.
+ */
+async function listPublicFiles(fileSystem, directory, prefix = '') {
+  const entries = await fileSystem.promises.readdir(directory, { withFileTypes: true });
+  const files = [];
+  for (const entry of entries) {
+    const name = typeof entry === 'string' ? entry : entry.name;
+    const relative = prefix ? `${prefix}/${name}` : name;
+    if (typeof entry !== 'string' && entry.isDirectory?.()) {
+      files.push(...await listPublicFiles(fileSystem, path.join(directory, name), relative));
+    } else {
+      files.push({ name, relative });
+    }
+  }
+  return files;
+}
+
 function isDeletableDocumentKey(key) {
   // Built-in content lives with the application, never in uploaded storage.
   return Boolean(key) && !String(key).startsWith('builtin:');
@@ -79,6 +100,7 @@ function createMediaCleanup({
   fileSystem = fs,
   publicDirectory = DEFAULT_PUBLIC_DIRECTORY,
   deleteDocumentObject = defaultDeleteDocumentObject,
+  queueDeletionJob = defaultEnqueueDeletionJob,
   logger = console
 } = {}) {
   const {
@@ -206,9 +228,9 @@ function createMediaCleanup({
 
   async function removePublicAssets(ids) {
     if (!ids.size) return;
-    let fileNames;
+    let files;
     try {
-      fileNames = await fileSystem.promises.readdir(publicDirectory);
+      files = await listPublicFiles(fileSystem, publicDirectory);
     } catch (error) {
       if (error.code !== 'ENOENT') report('read public directory', error);
       return;
@@ -223,14 +245,14 @@ function createMediaCleanup({
         continue;
       }
       if (references > 0) continue;
-      const owned = fileNames.filter((fileName) => (
-        fileName.toLowerCase().startsWith(`${id}-`) || fileName.toLowerCase().startsWith(`${id}.`)
+      const owned = files.filter(({ name }) => (
+        name.toLowerCase().startsWith(`${id}-`) || name.toLowerCase().startsWith(`${id}.`)
       ));
-      for (const fileName of owned) {
+      for (const file of owned) {
         try {
-          await fileSystem.promises.rm(path.join(publicDirectory, fileName), { force: true });
+          await fileSystem.promises.rm(path.join(publicDirectory, file.relative), { force: true });
         } catch (error) {
-          report(`remove ${fileName}`, error);
+          report(`remove ${file.relative}`, error);
         }
       }
     }
@@ -252,6 +274,12 @@ function createMediaCleanup({
         await deleteDocumentObject(key);
       } catch (error) {
         report(`remove document ${key}`, error);
+        // La suppression a échoué : la tâche de réessai évite de perdre la clé.
+        try {
+          await queueDeletionJob({ storageKey: key, error, source: 'media-cleanup', models });
+        } catch (queueError) {
+          report(`queue document ${key}`, queueError);
+        }
       }
     }
   }
@@ -316,6 +344,7 @@ function createMediaCleanup({
     snapshotMysteryBox,
     snapshotCollection,
     removePublicAssets,
+    removeDocumentObjects,
     purgeSnapshot,
     deleteStoryWithMedia,
     deleteBookWithMedia,

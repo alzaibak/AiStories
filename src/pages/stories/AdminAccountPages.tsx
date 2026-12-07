@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useStoryAuth } from '@/contexts/StoryAuthContext';
 import { ApiError, api } from '@/lib/api';
-import { translateFrenchText } from '@/lib/localization';
+import { isSiteLanguage, translateFrenchText } from '@/lib/localization';
 
 type Language = 'ar' | 'en' | 'fr';
 type ManagedUser = {
@@ -79,7 +79,7 @@ const roleLabels: Record<Language, Record<ManagedUser['role'], string>> = {
 
 function useAdminCopy() {
   const { locale = 'ar' } = useParams();
-  const language: Language = ['ar', 'en', 'fr'].includes(locale) ? locale as Language : 'ar';
+  const language: Language = isSiteLanguage(locale) ? locale : 'ar';
   useEffect(() => {
     document.documentElement.lang = language;
     document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';

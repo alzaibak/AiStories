@@ -354,6 +354,10 @@ router.post('/auth/password/change', authenticate, validateBody(publicPasswordCh
       return res.status(400).json({ message: 'Le mot de passe actuel est incorrect.' });
     }
     req.user.passwordHash = await hashPassword(req.body.newPassword);
+    // Le mot de passe vient d'être changé : l'exigence « mot de passe à
+    // changer » est satisfaite, le compte n'est plus bloqué sur les autres
+    // routes (il doit se reconnecter, l'ancien jeton est invalidé).
+    req.user.mustChangePassword = false;
     req.user.tokenVersion = (req.user.tokenVersion || 0) + 1;
     await req.user.save();
     await recordAudit(req, 'PASSWORD_CHANGED', 'User', req.user.id);

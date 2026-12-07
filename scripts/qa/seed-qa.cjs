@@ -7,7 +7,17 @@ const sequelize = require('../../backend/config/database');
 const models = require('../../backend/models');
 const { hashPassword } = require('../../backend/utils/security');
 
-const QA_PASSWORD = 'QaPass!2026x';
+// Le mot de passe des comptes QA n'est jamais versionné : il vient de
+// l'environnement (backend/.env ou variable de shell), comme pour les specs.
+const QA_PASSWORD = String(process.env.QA_SEED_PASSWORD || '').trim();
+if (process.env.NODE_ENV === 'production') {
+  console.error('[seed-qa] Refusé : ce script crée des comptes de test et ne doit jamais être exécuté en production (NODE_ENV=production).');
+  process.exit(1);
+}
+if (QA_PASSWORD.length < 12) {
+  console.error('[seed-qa] QA_SEED_PASSWORD est absent ou trop court (12 caractères minimum). Définissez-le dans l’environnement ; aucune valeur par défaut n’est fournie.');
+  process.exit(1);
+}
 const accounts = [
   { key: 'reader', email: 'qa.reader@qa.test', role: 'READER', status: 'ACTIVE', verified: true, firstName: 'Qa', lastName: 'Lecteur' },
   { key: 'unverified', email: 'qa.unverified@qa.test', role: 'READER', status: 'ACTIVE', verified: false, firstName: 'Qa', lastName: 'NonVerifie' },
@@ -90,7 +100,6 @@ async function main() {
   const boxes = await models.MysteryBox.findAll({ attributes: ['id', 'slug', 'status', 'price'] });
 
   const data = {
-    password: QA_PASSWORD,
     accounts: created,
     emails: Object.fromEntries(accounts.map((a) => [a.key, a.email])),
     planSlug: plan.slug,

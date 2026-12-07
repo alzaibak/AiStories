@@ -1,17 +1,21 @@
+import { duplicateEmailMessages, type AuthLanguage } from './authErrors';
+import { compressImageForUpload } from './imageCompression';
+import { isSiteLanguage } from './localization';
+
 const IS_ADMIN_APP = import.meta.env.VITE_APP_TARGET === 'admin';
+/*
+ * En production, `vite build` exige `VITE_API_URL` (plugin `require-api-url`) :
+ * le repli ne doit jamais désigner un port fixe, qui peut appartenir à un autre
+ * projet sur la machine. Relatif, il interroge l'origine du site lui-même.
+ */
 const CLIENT_API_BASE_URL = import.meta.env.DEV
   ? '/api/v1'
-  : import.meta.env.VITE_API_URL ||
-    `${window.location.protocol}//${window.location.hostname}:5000/api/v1`;
+  : import.meta.env.VITE_API_URL || '/api/v1';
 const ADMIN_API_BASE_URL = import.meta.env.VITE_ADMIN_API_URL ||
   (import.meta.env.DEV ? '/api/v1/admin' : `${window.location.origin}/api/admin`);
 const REQUEST_TIMEOUT_MS = 15000;
-const DUPLICATE_EMAIL_MESSAGES = {
-  ar: 'هذا البريد الإلكتروني مرتبط بحساب بالفعل. سجّل الدخول أو استخدم بريدًا آخر.',
-  en: 'This email address is already associated with an account. Sign in or use another address.',
-  fr: 'Cette adresse e-mail est déjà associée à un compte. Connectez-vous ou utilisez une autre adresse.'
-};
-
+// Un envoi multipart peut être plus lent qu'une requête JSON : délai dédié.
+const UPLOAD_TIMEOUT_MS = 60000;
 export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'READER' | 'EDITOR' | 'REVIEWER';
 export type ApiFieldError = { field: string; code: string; message: string };
 
@@ -116,6 +120,52 @@ function apiUrl(path: string) {
   return `${CLIENT_API_BASE_URL}${path}`;
 }
 
+type ApiErrorContext = {
+  path: string;
+  language: string;
+  token: string | null;
+  bearerToken?: string;
+  dispatchSaveError?: boolean;
+};
+
+/**
+ * Construit l'ApiError d'une réponse en erreur et déclenche les événements
+ * partagés (échec de sauvegarde, session expirée, erreurs de formulaire admin),
+ * pour que le chemin fetch (request) et le chemin XMLHttpRequest
+ * (uploadWithProgress) restent strictement alignés.
+ */
+function apiErrorFromResponse(status: number, body: Record<string, unknown>, context: ApiErrorContext): ApiError {
+  const { path, language, token, bearerToken, dispatchSaveError = true } = context;
+  if (dispatchSaveError) window.dispatchEvent(new Event('save:error'));
+  if (status === 401 && token && !bearerToken) notifyExpiredSession();
+  if (Array.isArray(body.errors) && body.errors.length && path.startsWith('/admin/') && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('admin-form-errors', {
+      detail: { errors: body.errors, message: body.message || '', suggestion: body.suggestion || '' }
+    }));
+  }
+  if (
+    status === 409 &&
+    typeof body.message === 'string' &&
+    /e-?mail/i.test(body.message) &&
+    /(déjà|already|exists)/i.test(body.message)
+  ) {
+    return new ApiError(
+      duplicateEmailMessages[language as AuthLanguage],
+      typeof body.code === 'string' ? body.code : undefined
+    );
+  }
+  return new ApiError(
+    typeof body.message === 'string' && body.message ? body.message : `Erreur API (${status}).`,
+    typeof body.code === 'string' ? body.code : undefined,
+    body.fields as Record<string, string> | undefined,
+    body.existingPart as ApiError['existingPart'],
+    body.missing as ApiError['missing'],
+    body.errors as ApiFieldError[] | undefined,
+    status,
+    typeof body.suggestion === 'string' ? body.suggestion : undefined
+  );
+}
+
 export async function request<T>(path: string, init: RequestInit = {}, bearerToken?: string): Promise<T> {
   const token = bearerToken || getAuthToken();
   const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
@@ -133,7 +183,7 @@ export async function request<T>(path: string, init: RequestInit = {}, bearerTok
   const method = (init.method || 'GET').toUpperCase();
   const language = window.location.pathname.match(/^\/(ar|en|fr)(?:\/|$)/)?.[1] || 'ar';
   headers.set('Accept-Language', language);
-  const localizedPath = method === 'GET' && ['ar', 'en', 'fr'].includes(language) && !/[?&]lang=/.test(path)
+  const localizedPath = method === 'GET' && isSiteLanguage(language) && !/[?&]lang=/.test(path)
     ? `${path}${path.includes('?') ? '&' : '?'}lang=${language}`
     : path;
 
@@ -146,31 +196,13 @@ export async function request<T>(path: string, init: RequestInit = {}, bearerTok
     if (response.status === 204) return undefined as T;
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
-      if (method !== 'GET') window.dispatchEvent(new Event('save:error'));
-      if (response.status === 401 && token && !bearerToken) notifyExpiredSession();
-      if (Array.isArray(body.errors) && body.errors.length && path.startsWith('/admin/') && typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('admin-form-errors', {
-          detail: { errors: body.errors, message: body.message || '', suggestion: body.suggestion || '' }
-        }));
-      }
-      if (
-        response.status === 409 &&
-        typeof body.message === 'string' &&
-        /e-?mail/i.test(body.message) &&
-        /(déjà|already|exists)/i.test(body.message)
-      ) {
-        throw new ApiError(DUPLICATE_EMAIL_MESSAGES[language as keyof typeof DUPLICATE_EMAIL_MESSAGES], body.code);
-      }
-      throw new ApiError(
-        body.message || `Erreur API (${response.status}).`,
-        body.code,
-        body.fields,
-        body.existingPart,
-        body.missing,
-        body.errors,
-        response.status,
-        body.suggestion
-      );
+      throw apiErrorFromResponse(response.status, body, {
+        path,
+        language,
+        token,
+        bearerToken,
+        dispatchSaveError: method !== 'GET'
+      });
     }
     return body as T;
   } catch (error) {
@@ -182,6 +214,42 @@ export async function request<T>(path: string, init: RequestInit = {}, bearerTok
     clearTimeout(timeout);
     init.signal?.removeEventListener('abort', abortFromCaller);
   }
+}
+
+/**
+ * Envoi multipart avec suivi de progression (XMLHttpRequest, seul moyen
+ * d'obtenir l'avancement réel d'un téléversement côté navigateur).
+ */
+function uploadWithProgress<T>(path: string, body: FormData, onProgress: (percent: number) => void): Promise<T> {
+  const token = getAuthToken();
+  const language = window.location.pathname.match(/^\/(ar|en|fr)(?:\/|$)/)?.[1] || 'ar';
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', apiUrl(path));
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.setRequestHeader('Accept-Language', language);
+    xhr.timeout = UPLOAD_TIMEOUT_MS;
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) onProgress(event.loaded / event.total);
+    };
+    xhr.onload = () => {
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = xhr.responseText ? JSON.parse(xhr.responseText) : {};
+      } catch {
+        parsed = {};
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress(1);
+        resolve(parsed as T);
+        return;
+      }
+      reject(apiErrorFromResponse(xhr.status, parsed, { path, language, token }));
+    };
+    xhr.onerror = () => reject(new Error('Le téléversement a échoué. Vérifiez votre connexion et réessayez.'));
+    xhr.ontimeout = () => reject(new Error('Le téléversement prend plus de temps que prévu. Vérifiez votre connexion et réessayez.'));
+    xhr.send(body);
+  });
 }
 
 async function requestBlob(path: string): Promise<Blob> {
@@ -223,11 +291,39 @@ export const api = {
   get: <T>(path: string) => request<T>(path),
   post: <T>(path: string, body: unknown, init: RequestInit = {}) =>
     request<T>(path, { ...init, method: 'POST', body: JSON.stringify(body) }),
-  uploadFile: <T>(path: string, file: File, fields?: Record<string, string>) => {
+  uploadFile: <T>(path: string, file: File, fields?: Record<string, string>, onProgress?: (percent: number) => void) => {
     const formData = new FormData();
     formData.append('file', file);
     Object.entries(fields || {}).forEach(([name, value]) => formData.append(name, value));
-    return request<T>(path, { method: 'POST', body: formData });
+    if (!onProgress) return request<T>(path, { method: 'POST', body: formData });
+    return uploadWithProgress<T>(path, formData, onProgress);
+  },
+  /**
+   * Compresse une image avant envoi (canvas → WebP). À utiliser quand les
+   * métadonnées du dépôt (nom, type MIME) doivent être enregistrées avant le
+   * téléversement lui-même, comme dans la bibliothèque de médias.
+   */
+  prepareImage: (file: File, onProgress?: (percent: number) => void) =>
+    compressImageForUpload(file, { onProgress }),
+  /**
+   * Envoi d'une image : compression canvas (redimensionnement + WebP) puis
+   * téléversement, avec une progression qui couvre les deux phases (30 % / 70 %).
+   * Avec `prepared`, le fichier déjà compressé est envoyé tel quel et seule la
+   * phase d'envoi est rapportée (30 % → 100 %).
+   */
+  uploadImage: async <T>(
+    path: string,
+    file: File,
+    fields?: Record<string, string>,
+    onProgress?: (percent: number) => void,
+    options: { prepared?: File } = {}
+  ) => {
+    const compressed = options.prepared || await compressImageForUpload(file, {
+      onProgress: onProgress ? (value) => onProgress(value * 0.3) : undefined
+    });
+    return api.uploadFile<T>(path, compressed, fields, onProgress
+      ? (value) => onProgress(0.3 + value * 0.7)
+      : undefined);
   },
   patch: <T>(path: string, body: unknown) =>
     request<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),

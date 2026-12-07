@@ -23,7 +23,7 @@ vi.mock('@/contexts/StoryAuthContext', () => ({
   useStoryAuth: () => auth.value
 }));
 
-import { ReaderAuthPage } from '@/pages/stories/StoryPlatform';
+import { ReaderAuthPage } from '@/pages/stories/ReaderAuthPages';
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;

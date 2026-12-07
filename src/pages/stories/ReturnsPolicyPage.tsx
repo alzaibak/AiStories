@@ -1,63 +1,9 @@
-import { useEffect, useState } from 'react';
 import { AlertTriangle, BookOpen, CheckCircle2, Clock3, RefreshCw, ShieldCheck, Truck } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '@/lib/api';
-import { translateText, type SiteLanguage } from '@/lib/localization';
-
-export type ReturnPolicyReason = {
-  code: string;
-  label: string;
-  isSellerFault: boolean;
-  requiresDetails: boolean;
-  requiresPhotos: boolean;
-};
-
-export type ReturnPolicy = {
-  returnsEnabled: boolean;
-  defaultReturnWindowDays: number;
-  legalWithdrawalDays: number;
-  applyLegalWithdrawalRules: boolean;
-  deliveryDeductionMode: 'defined_fee' | 'fee_paid';
-  returnShippingPayer: 'customer' | 'prepaid_label';
-  shipBackDeadlineDays: number;
-  refundDeadlineDays: number;
-  defaultDeliveryEstimateDays: number;
-  returnAddressText: string;
-  policyText: Record<SiteLanguage, string>;
-  conditionText: Record<SiteLanguage, string>;
-  instructions: string;
-  reasons: ReturnPolicyReason[];
-};
-
-export function useReturnPolicy(language: SiteLanguage) {
-  const [policy, setPolicy] = useState<ReturnPolicy | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    api.get<ReturnPolicy>(`/returns/policy?lang=${language}`)
-      .then((payload) => { if (active) setPolicy(payload); })
-      .catch((caught: unknown) => {
-        if (active) setError(caught instanceof Error ? caught.message : translateText('تعذر تحميل سياسة الإرجاع.', language));
-      })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [language]);
-
-  return { policy, loading, error };
-}
-
-/** Short line shown next to the buy button and in the checkout recap. */
-export function returnPolicyShortLine(policy: ReturnPolicy | null, language: SiteLanguage) {
-  if (!policy || !policy.returnsEnabled) return null;
-  const days = policy.defaultReturnWindowDays;
-  const fee = policy.applyLegalWithdrawalRules
-    ? translateText('تُخصم رسوم التوصيل بعد فترة العدول القانونية.', language)
-    : translateText('تُخصم رسوم التوصيل في جميع الحالات.', language);
-  return `${translateText('الكتب المطبوعة قابلة للإرجاع خلال', language)} ${days} ${translateText('يومًا من التسليم.', language)} ${fee}`;
-}
+import { isSiteLanguage, translateText, type SiteLanguage } from '@/lib/localization';
+import { useReturnPolicy, type ReturnPolicy } from '@/hooks/useReturnPolicy';
+import { SiteLayout, Container } from './StoryPlatform';
 
 function money(minor: number, language: SiteLanguage) {
   return new Intl.NumberFormat(language, { style: 'currency', currency: 'EUR' }).format(minor / 100);
@@ -115,7 +61,7 @@ function workedExample(policy: ReturnPolicy | null, language: SiteLanguage) {
 
 export function ReturnsPolicyPage() {
   const { locale = 'ar' } = useParams();
-  const language = (['ar', 'en', 'fr'].includes(locale) ? locale : 'ar') as SiteLanguage;
+  const language = isSiteLanguage(locale) ? locale : 'ar';
   const t = (text: string) => translateText(text, language);
   const { policy, loading, error } = useReturnPolicy(language);
   const example = workedExample(policy, language);
@@ -212,4 +158,8 @@ export function ReturnsPolicyPage() {
       <p className="flex items-center justify-center gap-2 text-xs text-ink-muted dark:text-ink-muted"><RefreshCw size={12} /> {t('تُحدَّث هذه الصفحة تلقائيًا عند تغيير الإدارة لسياسة الإرجاع.')}</p>
     </div>}
   </div>;
+}
+
+export function ReturnsPolicyRoute() {
+  return <SiteLayout><main><Container><ReturnsPolicyPage /></Container></main></SiteLayout>;
 }

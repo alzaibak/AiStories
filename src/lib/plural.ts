@@ -36,23 +36,6 @@ export function pluralMinutes(count: number, language: PluralLanguage) {
   return `${safe} min read`;
 }
 
-const arabicItems: Record<Intl.LDMLPluralRule, (count: number) => string> = {
-  zero: () => 'لا عناصر',
-  one: () => 'عنصر واحد',
-  two: () => 'عنصران',
-  few: (count) => `${count} عناصر`,
-  many: (count) => `${count} عنصرًا`,
-  other: (count) => `${count} عنصر`
-};
-
-export function pluralItems(count: number, language: PluralLanguage) {
-  const safe = Math.max(0, Math.trunc(Number.isFinite(count) ? count : 0));
-  const rule = new Intl.PluralRules(language === 'ar' ? 'ar' : language).select(safe) as Intl.LDMLPluralRule;
-  if (language === 'ar') return arabicItems[rule](safe);
-  if (language === 'fr') return `${safe} ${safe === 1 ? 'élément' : 'éléments'}`;
-  return `${safe} ${safe === 1 ? 'item' : 'items'}`;
-}
-
 export function pluralReaders(count: number, language: PluralLanguage) {
   const safe = Math.max(0, Math.trunc(Number.isFinite(count) ? count : 0));
   if (language === 'ar') {

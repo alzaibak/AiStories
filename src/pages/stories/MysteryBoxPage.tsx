@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Check, ChevronLeft, Gift, Lock, ShieldCheck, ShoppingBag, Sparkles, Truck, Zap } from 'lucide-react';
-import { SiteLayout } from './StoryPlatform';
 import { ApiError, api } from '@/lib/api';
 import { useStoryAuth } from '@/contexts/StoryAuthContext';
 import {
@@ -15,6 +14,8 @@ import {
   useCountdown
 } from '@/components/mystery-box/MysteryBoxCard';
 import { useMysteryBox } from '@/hooks/useMysteryBox';
+import { useSiteLanguage } from '@/hooks/useLanguage';
+import { SiteLayout } from './StoryPlatform';
 import { translateTemplate, translateText, type SiteLanguage } from '@/lib/localization';
 
 type PublicItem = { id: number; displayName?: string; teaserText?: string; name?: string; type: string; quantity?: number; revealed?: boolean };
@@ -88,11 +89,6 @@ const copy = (language: SiteLanguage) => {
     left: t('متبقٍ')
   };
 };
-
-function useSiteLanguage() {
-  const { locale } = useParams();
-  return (['ar', 'en', 'fr'].includes(String(locale)) ? locale : 'ar') as SiteLanguage;
-}
 
 function CountdownStrip({ box, language }: { box: PublicBox; language: SiteLanguage }) {
   const remaining = useCountdown(box.state === 'scheduled' ? box.startsAt : box.endsAt);

@@ -5,6 +5,7 @@ const { expectedTotalMinor, paymentMatchesOrder, canTransition, normalizeOrderSt
 const { campaignState, resolveDonationAmount, totalCost, toCents } = require('../utils/donations');
 const { captureMatchesDonation, captureDonationId, captureOrderId } = require('../utils/paypalDonations');
 const { amountValue: paypalAmountValue } = require('../utils/paypal');
+const { refundIsFull } = require('../utils/paypalOrders');
 
 test('checkout rejects client-supplied prices and unknown fields', () => {
   const tampered = schemas.bookCheckoutSchema.safeParse({
@@ -190,4 +191,12 @@ test('paypal amounts are sent in major units, including zero-decimal currencies'
   assert.equal(paypalAmountValue(1000, 'EUR'), '10.00');
   assert.equal(paypalAmountValue(1000, 'JPY'), '10');
   assert.throws(() => paypalAmountValue(-1, 'EUR'), /invalid/i);
+});
+
+test('a PayPal refund is full only once partial refunds reach the captured amount', () => {
+  const refund = (value) => ({ amount: { value, currency_code: 'EUR' } });
+  const order = { paidAmount: '10.00', currency: 'EUR', refundedAmount: '4.00' };
+  assert.equal(refundIsFull(refund('4.00'), { ...order, refundedAmount: '0.00' }), false);
+  assert.equal(refundIsFull(refund('6.00'), order), true);
+  assert.equal(refundIsFull(refund('7.00'), order), true);
 });

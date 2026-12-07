@@ -3,7 +3,31 @@ import { journeyEnglish, journeyFrench } from './journeyCopy';
 
 export type SiteLanguage = 'ar' | 'en' | 'fr';
 
+/** The three supported languages, in the canonical order used across the UI. */
+export const SITE_LANGUAGES: SiteLanguage[] = ['ar', 'en', 'fr'];
+
+export function isSiteLanguage(value: unknown): value is SiteLanguage {
+  return typeof value === 'string' && (SITE_LANGUAGES as string[]).includes(value);
+}
+
 const english: Record<string, string> = {
+  'ما يجب فعله الآن': 'Do this now',
+  'كل عنصر يفتح القائمة المعنية.': 'Each item opens the matching list.',
+  'لا يوجد عمل عاجل. تابع من القوائم أدناه.': 'Nothing urgent. Continue from the lists below.',
+  'اقتراحات القصص': 'Story suggestions',
+  'سجل الاقتراحات': 'Suggestion log',
+  'قصص بانتظار المراجعة': 'Stories awaiting review',
+  'مدفوعات معلّقة': 'Pending payments',
+  'مدفوعات فاشلة': 'Failed payments',
+  'طلبات مفتوحة': 'Open returns',
+  'المسودات': 'Drafts',
+  'قصص غير منشورة': 'Unpublished stories',
+  'مرتجعات قيد المعالجة': 'Returns being processed',
+  'بانتظار تأكيد الدفع': 'Awaiting payment confirmation',
+  'الكتب الورقية والإلكترونية': 'Print and e-books',
+  'طلبات الكتب الورقية والإلكترونية، الشحن وحقوق التنزيل.': 'Print and e-book orders, shipping and download rights.',
+  'تابع المسابقات القادمة وشارك فيها، أو راجع ترتيب المشاركين.': 'Follow upcoming contests, join in, or check the leaderboard.',
+  'قصصك ومشترياتك واشتراكك في مكان واحد.': 'Your reading, purchases and membership in one place.',
   'حكايات إسلامية': 'Islamic Stories',
   // Book availability: printed copy and/or e-book.
   'ورقي وإلكتروني': 'Print + e-book',
@@ -154,6 +178,15 @@ const english: Record<string, string> = {
   'أدخل الرمز الذي أرسلناه إلى بريدك الإلكتروني.': 'Enter the code we sent to your email.',
   'اختر كلمة مرور جديدة لحسابك.': 'Choose a new password for your account.',
   'البريد الإلكتروني': 'Email address',
+  // On-site donation payment (embedded Stripe Checkout).
+  'إتمام تبرعك': 'Complete your donation',
+  'دفع آمن على الموقع': 'Secure payment on this site',
+  'دعم الحكايات': 'Support the stories',
+  'الاسم': 'Name',
+  'تبرع شهري': 'Monthly donation',
+  'مبلغ التبرع': 'Donation amount',
+  'الدفع على الموقع غير مُهيأ: المفتاح العام Stripe (VITE_STRIPE_PUBLISHABLE_KEY) غير مضبوط في بناء الموقع. أضفه إلى ملف .env ثم أعد بناء الواجهة (npm run build).': 'On-site payment is not configured: the Stripe publishable key (VITE_STRIPE_PUBLISHABLE_KEY) is missing from this build. Add it to your .env file, then rebuild the frontend (npm run build).',
+  'مدفوعات آمنة عبر Stripe، Visa وMastercard.': 'Secure payments by Stripe, Visa and Mastercard.',
   'كلمة المرور': 'Password',
   'تأكيد كلمة المرور الجديدة': 'Confirm new password',
   'رمز إعادة التعيين': 'Password reset code',
@@ -868,6 +901,23 @@ const english: Record<string, string> = {
 };
 
 const french: Record<string, string> = {
+  'ما يجب فعله الآن': 'À faire maintenant',
+  'كل عنصر يفتح القائمة المعنية.': 'Chaque élément ouvre la liste correspondante.',
+  'لا يوجد عمل عاجل. تابع من القوائم أدناه.': 'Rien d’urgent. Poursuivez avec les listes ci-dessous.',
+  'اقتراحات القصص': 'Suggestions d’histoires',
+  'سجل الاقتراحات': 'Journal des suggestions',
+  'قصص بانتظار المراجعة': 'Histoires en attente de relecture',
+  'مدفوعات معلّقة': 'Paiements en attente',
+  'مدفوعات فاشلة': 'Paiements en échec',
+  'طلبات مفتوحة': 'Retours ouverts',
+  'المسودات': 'Brouillons',
+  'قصص غير منشورة': 'Histoires non publiées',
+  'مرتجعات قيد المعالجة': 'Retours en cours de traitement',
+  'بانتظار تأكيد الدفع': 'En attente de confirmation du paiement',
+  'الكتب الورقية والإلكترونية': 'Livres papier et numériques',
+  'طلبات الكتب الورقية والإلكترونية، الشحن وحقوق التنزيل.': 'Commandes papier et numériques, livraison et droits de téléchargement.',
+  'تابع المسابقات القادمة وشارك فيها، أو راجع ترتيب المشاركين.': 'Suivez les concours à venir, participez ou consultez le classement.',
+  'قصصك ومشترياتك واشتراكك في مكان واحد.': 'Vos lectures, achats et abonnement au même endroit.',
   'حكايات إسلامية': 'Récits islamiques',
   'ورقي وإلكتروني': 'Papier + e-book',
   'صيغة الكتاب': 'Format du livre',
@@ -1017,6 +1067,15 @@ const french: Record<string, string> = {
   'أدخل الرمز الذي أرسلناه إلى بريدك الإلكتروني.': 'Saisissez le code envoyé à votre adresse e-mail.',
   'اختر كلمة مرور جديدة لحسابك.': 'Choisissez un nouveau mot de passe.',
   'البريد الإلكتروني': 'Adresse e-mail',
+  // On-site donation payment (embedded Stripe Checkout).
+  'إتمام تبرعك': 'Finalisez votre don',
+  'دفع آمن على الموقع': 'Paiement sécurisé sur ce site',
+  'دعم الحكايات': 'Soutenir les histoires',
+  'الاسم': 'Nom',
+  'تبرع شهري': 'Don mensuel',
+  'مبلغ التبرع': 'Montant du don',
+  'الدفع على الموقع غير مُهيأ: المفتاح العام Stripe (VITE_STRIPE_PUBLISHABLE_KEY) غير مضبوط في بناء الموقع. أضفه إلى ملف .env ثم أعد بناء الواجهة (npm run build).': 'Le paiement sur le site n’est pas configuré : la clé publique Stripe (VITE_STRIPE_PUBLISHABLE_KEY) manque dans ce build. Ajoutez-la au fichier .env, puis reconstruisez le frontend (npm run build).',
+  'مدفوعات آمنة عبر Stripe، Visa وMastercard.': 'Paiements sécurisés par Stripe, Visa et Mastercard.',
   'كلمة المرور': 'Mot de passe',
   'تأكيد كلمة المرور الجديدة': 'Confirmer le nouveau mot de passe',
   'رمز إعادة التعيين': 'Code de réinitialisation',

@@ -5,7 +5,7 @@ const slugValue = z.string().trim().min(2).max(255).regex(/^[a-z0-9]+(?:-[a-z0-9
 const optionalSlugValue = z.preprocess((value) => (typeof value === 'string' && !value.trim() ? undefined : value), slugValue.optional());
 
 const slug = optionalSlugValue;
-const uploadedPublicImage = /^\/uploads\/public\/covers\/[A-Za-z0-9._-]+\.(?:webp|jpe?g|png)$/;
+const uploadedPublicImage = /^\/uploads\/public\/covers\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.(?:webp|jpe?g|png)$/;
 const httpUrl = z.string().trim().max(1000).refine((value) => {
   // The upload pipeline stores same-origin paths when no CDN base URL is set.
   if (uploadedPublicImage.test(value)) return true;
@@ -680,8 +680,68 @@ const policyPageSchema = z.object({
   })
 });
 
+// Reader-facing writes: every field is bounded and unknown fields are rejected,
+// so nothing the browser sends can reach a column the route did not intend.
+const reviewSubmissionSchema = z.object({
+  rating: z.coerce.number().int().min(1).max(5),
+  title: z.string().trim().max(255).optional().default(''),
+  body: z.string().trim().min(1).max(4000)
+}).strict();
+
+const storyRequestSchema = z.object({
+  title: z.string().trim().min(3).max(200),
+  description: z.string().trim().min(10).max(4000),
+  source: z.string().trim().max(500).optional().default(''),
+  contactEmail: z.union([z.literal(''), z.string().trim().email().max(255)]).optional().default('')
+}).strict();
+
+// An event entry never carries its own score: it is derived from the linked quiz.
+const eventEntrySchema = z.object({}).strict();
+
+const teamCreateSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  displayName: z.string().trim().min(1).max(80).optional()
+}).strict();
+
+const teamJoinSchema = z.object({
+  inviteCode: z.string().trim().min(1).max(64),
+  displayName: z.string().trim().min(1).max(80).optional()
+}).strict();
+
+const reminderSchema = z.object({
+  code: z.literal('continue_reading'),
+  scheduledAt: z.string().trim().datetime(),
+  metadata: z.record(z.string(), z.union([z.string().max(500), z.number(), z.boolean()])).optional().default({})
+}).strict();
+
+const refundApprovalSchema = z.object({
+  decision: z.enum(['approve', 'reject']).default('approve'),
+  note: z.string().trim().max(1000).optional().default('')
+}).strict();
+
+const reviewModerationSchema = z.object({
+  status: z.enum(['approved', 'rejected', 'hidden', 'reported']),
+  moderationNote: z.string().trim().max(2000).optional()
+}).strict();
+
+const contentRequestUpdateSchema = z.object({
+  status: z.enum(['new', 'accepted', 'rejected', 'converted']).optional(),
+  adminNotes: z.string().trim().max(5000).nullable().optional()
+}).strict().refine((value) => Object.keys(value).length > 0, {
+  message: 'Au moins un champ doit être mis à jour.'
+});
+
 module.exports = {
   collectionSchema,
+  reviewSubmissionSchema,
+  storyRequestSchema,
+  eventEntrySchema,
+  teamCreateSchema,
+  teamJoinSchema,
+  reminderSchema,
+  refundApprovalSchema,
+  reviewModerationSchema,
+  contentRequestUpdateSchema,
   storySchema,
   partSchema,
   videoSchema,

@@ -1,5 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { UploadProgress } from '@/components/content/UploadProgress';
+import { SITE_LANGUAGES } from '@/lib/localization';
 
 export type BlockLanguage = 'ar' | 'en' | 'fr';
 
@@ -150,14 +152,17 @@ function LocalizedField({
 function ImageBlockEditor({
   block,
   onChange,
-  disabled
+  disabled,
+  entityId
 }: {
   block: PartBlock;
   onChange: (patch: Partial<PartBlock>) => void;
   disabled?: boolean;
+  entityId?: number | string;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [dragging, setDragging] = useState(false);
 
@@ -173,11 +178,16 @@ function ImageBlockEditor({
       return;
     }
     setBusy(true);
+    setProgress(0);
     try {
-      const uploaded = await api.uploadFile<PartBlockImage & { thumbUrl?: string; width: number; height: number }>(
+      const uploaded = await api.uploadImage<PartBlockImage & { thumbUrl?: string; width: number; height: number }>(
         '/admin/content/images',
         file,
-        { role: 'block' }
+        {
+          role: 'block',
+          ...(entityId != null ? { entity: 'story-parts', entityId: String(entityId) } : {})
+        },
+        setProgress
       );
       const smallest = uploaded.url;
       onChange({
@@ -186,6 +196,7 @@ function ImageBlockEditor({
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'تعذر رفع الصورة.');
     } finally {
+      setProgress(null);
       setBusy(false);
       if (input.current) input.current.value = '';
     }
@@ -234,6 +245,7 @@ function ImageBlockEditor({
         />
       </div>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-2 text-xs font-semibold text-red-700">{error}</p>}
+      {progress !== null && <UploadProgress value={progress} />}
 
       <LocalizedField label=" النص البديل (alt)" value={block.alt} onChange={(patch) => onChange({ alt: { ...block.alt, ...patch } })} rows={2} />
       <LocalizedField label="التعليق (اختياري)" value={block.caption} onChange={(patch) => onChange({ caption: { ...block.caption, ...patch } })} rows={2} />
@@ -303,7 +315,8 @@ export function PartBlocksEditor({
   disabled = false,
   title,
   readingMinutes,
-  endingHook
+  endingHook,
+  entityId
 }: {
   blocks: PartBlock[];
   onChange: (blocks: PartBlock[]) => void;
@@ -311,6 +324,7 @@ export function PartBlocksEditor({
   title?: string;
   readingMinutes?: number;
   endingHook?: string;
+  entityId?: number | string;
 }) {
   const [preview, setPreview] = useState<null | { theme: 'light' | 'reading' | 'dark'; narrow: boolean; language: BlockLanguage }>(null);
   const problem = useMemo(() => blocksInvalid(blocks), [blocks]);
@@ -393,7 +407,7 @@ export function PartBlocksEditor({
                 </div>
               )}
               {block.type === 'image' && (
-                <ImageBlockEditor block={block} disabled={disabled} onChange={(patch) => update(index, patch)} />
+                <ImageBlockEditor block={block} disabled={disabled} entityId={entityId} onChange={(patch) => update(index, patch)} />
               )}
             </div>
           </li>
@@ -414,7 +428,7 @@ export function PartBlocksEditor({
                   </button>
                 ))}
                 <button type="button" onClick={() => setPreview({ ...preview, narrow: !preview.narrow })} className="rounded-lg border border-emerald-950/15 px-2.5 py-1 font-bold">{preview.narrow ? 'عرض الحاسوب' : 'عرض الهاتف'}</button>
-                {(['ar', 'en', 'fr'] as const).map((value) => (
+                {SITE_LANGUAGES.map((value) => (
                   <button key={value} type="button" onClick={() => setPreview({ ...preview, language: value })} aria-pressed={preview.language === value} className={`rounded-lg px-2 py-1 font-bold uppercase ${preview.language === value ? 'bg-emerald-900 text-white' : 'border border-emerald-950/15'}`}>{value}</button>
                 ))}
               </div>

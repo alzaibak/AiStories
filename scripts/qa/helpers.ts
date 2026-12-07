@@ -4,10 +4,8 @@ import path from 'node:path';
 
 export const QA_DIR = path.join(process.cwd(), 'scripts', 'qa');
 
-export const QA_DATA = JSON.parse(
-  fs.readFileSync(path.join(QA_DIR, 'qa-data.json'), 'utf8')
-) as {
-  password: string;
+type QaData = {
+  password?: string;
   accounts: Record<string, number>;
   emails: Record<string, string>;
   planSlug: string;
@@ -16,6 +14,17 @@ export const QA_DATA = JSON.parse(
   collections: Array<{ id: number; slug: string; title: string }>;
   books: Array<{ id: number; slug: string; title: string; status: string; format: string; price: string }>;
   boxes: Array<{ id: number; slug: string; status: string; price: string }>;
+};
+
+const rawQaData = JSON.parse(
+  fs.readFileSync(path.join(QA_DIR, 'qa-data.json'), 'utf8')
+) as QaData;
+
+// Le mot de passe QA n'est plus stocké dans qa-data.json : il vient de
+// l'environnement (QA_SEED_PASSWORD), exactement comme dans seed-qa.cjs.
+export const QA_DATA: QaData & { password: string } = {
+  ...rawQaData,
+  password: String(process.env.QA_SEED_PASSWORD || '')
 };
 
 export type Diagnostics = {

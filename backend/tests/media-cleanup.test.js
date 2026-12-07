@@ -181,6 +181,52 @@ test('deleting a story removes exclusive variants but keeps banner, cover-varian
   assert.equal(storyRows.some((row) => row.id === 11), false);
 });
 
+test('une suppression de fichier impossible entre dans la file de réessai', async () => {
+  const queued = [];
+  const cleanup = createMediaCleanup({
+    models: { MediaAsset: fakeModel([]), Book: fakeModel([]) },
+    fileSystem: fakeFileSystem([]),
+    publicDirectory: '/fake/public/covers',
+    deleteDocumentObject: async () => {
+      throw Object.assign(new Error('EBUSY: fichier verrouillé'), { code: 'EBUSY' });
+    },
+    queueDeletionJob: async (entry) => {
+      queued.push(entry);
+    },
+    logger: { warn() {} }
+  });
+
+  await cleanup.removeDocumentObjects(['local/private-story-media/locked']);
+
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0].storageKey, 'local/private-story-media/locked');
+  assert.equal(queued[0].source, 'media-cleanup');
+  assert.equal(queued[0].error.message, 'EBUSY: fichier verrouillé');
+});
+
+test('un fichier encore référencé n’est ni supprimé ni mis en file', async () => {
+  const queued = [];
+  const cleanup = createMediaCleanup({
+    models: {
+      MediaAsset: fakeModel([{ id: 1, storageKey: 'local/private-story-media/shared' }]),
+      Book: fakeModel([])
+    },
+    fileSystem: fakeFileSystem([]),
+    publicDirectory: '/fake/public/covers',
+    deleteDocumentObject: async () => {
+      throw new Error('le fichier partagé ne doit pas être supprimé');
+    },
+    queueDeletionJob: async (entry) => {
+      queued.push(entry);
+    },
+    logger: { warn() {} }
+  });
+
+  await cleanup.removeDocumentObjects(['local/private-story-media/shared']);
+
+  assert.deepEqual(queued, []);
+});
+
 test('deleting a book removes its exclusive cover but keeps a cover used by another book', async () => {
   const bookRows = [
     { id: 41, cover: `/uploads/public/covers/${ownBook}-1600.webp` },
@@ -204,4 +250,54 @@ test('deleting a book removes its exclusive cover but keeps a cover used by anot
 
   assert.deepEqual([...fileSystem.remaining], [`${sharedBook}-1600.webp`]);
   assert.equal(bookRows.some((row) => row.id === 41), false);
+});
+
+function fakeNestedFileSystem(tree) {
+  const directories = new Set(Object.keys(tree));
+  const remaining = new Set();
+  for (const [directory, names] of Object.entries(tree)) {
+    for (const name of names) {
+      if (!directories.has(directory ? `${directory}/${name}` : name)) remaining.add(name);
+    }
+  }
+  return {
+    remaining,
+    promises: {
+      async readdir(directory) {
+        const key = directory.replaceAll(path.sep, '/').replace('/fake/public/covers', '').replace(/^\//, '');
+        if (!directories.has(key)) return [];
+        return tree[key].map((name) => ({
+          name,
+          isDirectory: () => directories.has(key ? `${key}/${name}` : name)
+        }));
+      },
+      async rm(target) {
+        remaining.delete(path.basename(target));
+      }
+    }
+  };
+}
+
+test('supprime les variantes rangées sous covers/<entité>/<id>/', async () => {
+  const nested = '99999999-9999-4999-8999-999999999999';
+  const url = `https://cdn.example.test/uploads/public/covers/stories/42/${nested}-1200.webp`;
+  assert.deepEqual([...collectPublicAssetIds([url])], [nested]);
+
+  const fileSystem = fakeNestedFileSystem({
+    '': ['stories'],
+    stories: ['42'],
+    'stories/42': [`${nested}-300.webp`, `${nested}-1200.webp`, `${nested}-social.jpg`]
+  });
+  const cleanup = createMediaCleanup({
+    models: {},
+    fileSystem,
+    publicDirectory: '/fake/public/covers',
+    deleteDocumentObject: async () => {},
+    queueDeletionJob: async () => {},
+    logger: { warn() {} }
+  });
+
+  await cleanup.removePublicAssets(new Set([nested]));
+
+  assert.deepEqual([...fileSystem.remaining], []);
 });

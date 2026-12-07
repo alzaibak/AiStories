@@ -3,6 +3,7 @@ const { User } = require('../models');
 const { hashPassword } = require('../utils/security');
 const { ensureSeedAdmin } = require('../utils/seedAdmin');
 const { seedStories } = require('./seedStories');
+const { logError } = require('../utils/errorLogging');
 
 async function main() {
   const adminOnly = process.argv.includes('--admin-only');
@@ -38,7 +39,7 @@ async function main() {
 
 main()
   .catch((error) => {
-    console.error('Échec de la création des graines :', error);
+    logError('Échec de la création des graines :', error);
     process.exitCode = 1;
   })
   .finally(() => sequelize.close());

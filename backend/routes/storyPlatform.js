@@ -46,7 +46,8 @@ const {
 const { authenticate, optionalAuthenticate, allowRoles } = require('../middleware/authorization');
 const { validateBody } = require('../middleware/validation');
 const schemas = require('../middleware/storyValidation');
-const { canAccessPart, canAccessBook, subscriptionIsActive } = require('../utils/contentAccess');
+const { canAccessPart, canAccessBook, subscriptionIsActive, loadAccessContext } = require('../utils/contentAccess');
+const { setPublicCache, setReaderAwareCache } = require('../utils/cacheHeaders');
 const {
   isComingSoon,
   publishedParts,
@@ -78,8 +79,10 @@ const {
   promoteUploadedMedia,
   deleteDocumentObject
 } = require('../utils/documentStorage');
+const { normalizePdfBuffer } = require('../utils/pdfDocument');
+const { storageQuotaState, assertStorageQuota, quotaExceededError } = require('../utils/storageQuota');
 const { SAMPLE_EBOOK_STORAGE_KEY, SAMPLE_EBOOK_PATH } = require('../utils/sampleEbook');
-const { createDownloadToken, consumeDownloadToken } = require('../utils/downloadTokens');
+const { createDownloadToken, consumeDownloadToken, peekDownloadToken } = require('../utils/downloadTokens');
 const {
   findActiveEntitlement,
   findDownloadableEntitlement,
@@ -97,6 +100,7 @@ const {
 const { shippingCountriesWithoutFee } = require('../utils/bookShipping');
 const { logSecurityEvent } = require('../utils/securityEvents');
 const { processStoryImage, PUBLIC_DIRECTORY } = require('../utils/publicImages');
+const { contentDispositionFor } = require('../utils/fileResponse');
 const {
   FILE_PATTERN,
   textFromBlocks,
@@ -775,6 +779,7 @@ router.get('/collections', async (req, res, next) => {
       }],
       order: [['sortOrder', 'ASC'], ['title', 'ASC']]
     });
+    setPublicCache(res);
     res.json(collections.map((collection) => {
       const localizedCollection = localizeFields(collection, language, ['title', 'description'], ['title']);
       if (!localizedCollection) return null;
@@ -832,6 +837,7 @@ router.get('/collections/:slug', async (req, res, next) => {
         return localizedStory;
       })
       .filter(Boolean);
+    setPublicCache(res);
     res.json(localizedCollection);
   } catch (error) {
     next(error);
@@ -859,6 +865,7 @@ router.get('/stories', async (req, res, next) => {
       order: [['isStoryOfTheWeek', 'DESC'], ['publishAt', 'DESC'], ['title', 'ASC']],
       limit: Math.min(Math.max(Number(req.query.limit) || 50, 1), 100)
     });
+    setPublicCache(res);
     res.json(stories.map((story) => {
       const localizedStory = localizeFields(story, language, ['title', 'summary', 'hook'], ['title']);
       if (!localizedStory) return null;
@@ -890,13 +897,24 @@ router.get('/stories/:slug', optionalAuthenticate, async (req, res, next) => {
       ? await ReadingProgress.findOne({ where: { userId: req.user.id, storyId: story.id } })
       : null;
     const completed = completedIdSet(progress);
+    const readableParts = publishedParts(story);
+    // Droits et abonnements chargés une seule fois pour toutes les parties et
+    // vidéos de la réponse (docs/rapidite-serveur.md, O1).
+    const accessContext = req.user
+      ? await loadAccessContext({
+        userId: req.user.id,
+        storyId: story.id,
+        partIds: [...new Set([...story.parts, ...readableParts].map((candidate) => candidate.id))]
+      })
+      : null;
     const accessibleByPart = new Map();
-    for (const candidate of publishedParts(story)) {
+    for (const candidate of readableParts) {
       accessibleByPart.set(candidate.id, await canAccessPart({
         userId: req.user?.id,
         role: req.user?.role,
         story,
-        part: candidate
+        part: candidate,
+        context: accessContext
       }));
     }
     const states = await partStates({
@@ -933,7 +951,8 @@ router.get('/stories/:slug', optionalAuthenticate, async (req, res, next) => {
         userId: req.user?.id,
         role: req.user?.role,
         story,
-        part: video.isFree ? { ...part.toJSON(), isFree: true } : part
+        part: video.isFree ? { ...part.toJSON(), isFree: true } : part,
+        context: accessContext
       });
       return {
         id: video.id,
@@ -954,6 +973,7 @@ router.get('/stories/:slug', optionalAuthenticate, async (req, res, next) => {
         } : {})
       };
     }));
+    setReaderAwareCache(req, res);
     res.json({
       id: story.id,
       title: localizedStory.title,
@@ -1047,6 +1067,7 @@ router.get('/stories/:slug/parts/:partNumber', optionalAuthenticate, async (req,
     localizedPart.blocks = localizedBlocks.length
       ? localizedBlocks
       : fallbackBlocks({ id: part.id, content: localizedPart.content });
+    setReaderAwareCache(req, res);
     res.json(localizedPart);
   } catch (error) {
     next(error);
@@ -1180,6 +1201,7 @@ router.get('/books', async (req, res, next) => {
       order: [['createdAt', 'DESC']],
       limit: Math.min(Math.max(Number(req.query.limit) || 50, 1), 100)
     });
+    setPublicCache(res);
     res.json(books.map((book) => {
       const localized = localizeFields(book, language, ['title', 'description'], ['title']);
       if (!localized) return null;
@@ -1214,6 +1236,7 @@ router.get('/books/:slug', async (req, res, next) => {
     const localizedBook = localizeFields(book, language, ['title', 'description'], ['title']);
     if (!localizedBook) return res.status(404).json({ message: 'Livre introuvable dans cette langue.' });
     const { bookFiles, fileStorageKey, ...publicBook } = localizedBook;
+    setPublicCache(res);
     res.json({ ...publicBook, languages, ...availabilitySummary(book) });
   } catch (error) {
     next(error);
@@ -1249,6 +1272,43 @@ function downloadLimitReached(res) {
     message: 'Ce PDF a déjà été téléchargé. Vous pouvez le retrouver dans votre profil.',
     code: 'DOWNLOAD_LIMIT_REACHED',
     remaining: 0
+  });
+}
+
+/**
+ * Envoie un PDF du stockage local.
+ *
+ * Un fichier disparu entre la vérification et l'envoi (course avec un
+ * balayage, disque démonté) ne doit ni remonter en 500, ni renvoyer le
+ * message `ENOENT` avec le chemin absolu de l'API : la réponse est un 404
+ * neutre, et le quota de l'essai est rendu par le handler `close`.
+ */
+/**
+ * Un PDF annoncé sur la fiche mais absent du disque ne doit jamais produire un
+ * jeton ni un 404 de la couche système : on vérifie avant de consommer un
+ * droit. Une clé distante est signée au moment de l'envoi, rien à vérifier ici.
+ */
+function localBookFileMissing(key) {
+  if (key === SAMPLE_EBOOK_STORAGE_KEY) return !fs.existsSync(SAMPLE_EBOOK_PATH);
+  if (isLocalStorageKey(key)) return !fs.existsSync(localStoragePath(key));
+  return false;
+}
+
+function sendLocalPdf(res, next, absolutePath, fileName, releaseAttempt) {
+  res.download(absolutePath, fileName, async (error) => {
+    if (!error) return;
+    if (error.code === 'ENOENT' && !res.headersSent) {
+      // Aucun octet n'est parti : l'essai consommé est rendu avant la réponse,
+      // sans exposer le chemin absolu ni le message de la couche système.
+      try {
+        if (releaseAttempt) await releaseAttempt();
+      } catch {
+        // L'écriture du quota ne doit pas transformer un 404 en 500.
+      }
+      if (!res.headersSent) return res.status(404).json({ message: 'Fichier introuvable.' });
+      return res.end();
+    }
+    next(error);
   });
 }
 
@@ -1313,8 +1373,14 @@ router.post('/books/:slug/download-token', authenticate, async (req, res, next) 
     const book = await Book.findOne({ where: { slug: req.params.slug, status: { [Op.ne]: 'archived' }, [Op.or]: [{ status: 'published' }, { isPublished: true }] } });
     if (!book || !hasDigitalFormat(book)) return res.status(404).json({ message: 'Livre numérique introuvable.' });
     const entitlement = await findDownloadableEntitlement(req.user.id, book.id);
-    if (entitlement && !resolveBookFile(book, entitlement.contentLanguage || null)) {
+    const file = entitlement ? resolveBookFile(book, entitlement.contentLanguage || null) : null;
+    if (entitlement && !file) {
       return res.status(404).json({ message: 'Le fichier du livre n’est pas encore disponible.' });
+    }
+    // Un PDF absent du disque est refusé avant l'émission du jeton : aucun droit
+    // n'est débité et le lecteur reçoit un 404 neutre, sans chemin serveur.
+    if (file && localBookFileMissing(file.key)) {
+      return res.status(404).json({ message: 'Fichier ebook introuvable.' });
     }
     if (!entitlement) {
       await logSecurityEvent(req, {
@@ -1346,6 +1412,28 @@ router.post('/books/:slug/download-token', authenticate, async (req, res, next) 
 
 router.get('/downloads/:token', async (req, res, next) => {
   try {
+    // Lecture sans consommation : un PDF disparu doit être refusé avant que le
+    // droit ne soit débité et que le jeton à usage unique ne soit brûlé.
+    const pending = await peekDownloadToken(req.params.token);
+    if (!pending) {
+      await logSecurityEvent(req, {
+        type: 'download_token_invalid',
+        severity: 'high',
+        reason: 'Download token was expired, already used, or belonged to another account.'
+      });
+      return res.status(403).json({ message: 'Ce lien de téléchargement est invalide ou expiré.', code: 'DOWNLOAD_TOKEN_INVALID' });
+    }
+    if (pending.exhausted) {
+      return res.status(409).json({ message: 'Ce PDF a déjà été téléchargé. Vous pouvez le retrouver dans votre profil.', code: 'DOWNLOAD_LIMIT_REACHED' });
+    }
+    const book = await Book.findByPk(pending.bookId);
+    const file = book ? resolveBookFile(book, pending.entitlement?.contentLanguage || null) : null;
+    if (!book || !file) return res.status(404).json({ message: 'Fichier introuvable.' });
+    if (localBookFileMissing(file.key)) {
+      return res.status(404).json({ message: 'Fichier ebook introuvable.' });
+    }
+    // La consommation revalide le jeton sous verrou : une course avec un autre
+    // appel retombe sur le refus normal, sans double débit.
     const consumed = await consumeDownloadToken(req.params.token);
     if (!consumed) {
       await logSecurityEvent(req, {
@@ -1358,9 +1446,6 @@ router.get('/downloads/:token', async (req, res, next) => {
     if (consumed.exhausted) {
       return res.status(409).json({ message: 'Ce PDF a déjà été téléchargé. Vous pouvez le retrouver dans votre profil.', code: 'DOWNLOAD_LIMIT_REACHED' });
     }
-    const book = await Book.findByPk(consumed.bookId);
-    const file = book ? resolveBookFile(book, consumed.entitlement?.contentLanguage || null) : null;
-    if (!book || !file) return res.status(404).json({ message: 'Fichier introuvable.' });
     await DownloadLog.create({
       userId: consumed.userId,
       bookId: book.id,
@@ -1368,15 +1453,14 @@ router.get('/downloads/:token', async (req, res, next) => {
       ip: String(req.ip || '').slice(0, 64),
       userAgent: String(req.get('user-agent') || '').slice(0, 512)
     });
+    // Un fichier disparu entre la vérification et l'envoi rend l'essai au lieu
+    // de remonter `ENOENT` avec le chemin absolu de l'API.
+    const releaseAttempt = () => releaseDownload(consumed.entitlement.id);
     if (file.key === SAMPLE_EBOOK_STORAGE_KEY) {
-      return res.download(SAMPLE_EBOOK_PATH, `${book.slug}-${file.language}.pdf`, (error) => {
-        if (error) next(error);
-      });
+      return sendLocalPdf(res, next, SAMPLE_EBOOK_PATH, `${book.slug}-${file.language}.pdf`, releaseAttempt);
     }
     if (isLocalStorageKey(file.key)) {
-      return res.download(localStoragePath(file.key), `${book.slug}-${file.language}.pdf`, (error) => {
-        if (error) next(error);
-      });
+      return sendLocalPdf(res, next, localStoragePath(file.key), `${book.slug}-${file.language}.pdf`, releaseAttempt);
     }
     res.set('Cache-Control', 'private, no-store');
     return res.json({
@@ -1405,6 +1489,11 @@ router.get('/books/:slug/local-download', authenticate, async (req, res, next) =
     if (!file || !isLocalStorageKey(file.key)) {
       return res.status(404).json({ message: 'Fichier ebook introuvable.' });
     }
+    // Une fiche peut annoncer un PDF absent du disque : refus avant toute
+    // consommation, sans exposer le chemin ni transformer l'erreur en 500.
+    if (!fs.existsSync(localStoragePath(file.key))) {
+      return res.status(404).json({ message: 'Fichier ebook introuvable.' });
+    }
     const localQuota = await enforceDownloadQuota(req, res, book, { consume: true });
     if (!localQuota) return;
     // The quota may have fallen back on another right: serve the language it covers.
@@ -1416,9 +1505,13 @@ router.get('/books/:slug/local-download', authenticate, async (req, res, next) =
     res.on('close', () => {
       if (!res.writableFinished) void releaseDownload(localQuota.entitlementId);
     });
-    res.download(localStoragePath(servedFile.key), `${book.slug}-${servedFile.language}.pdf`, (error) => {
-      if (error) next(error);
-    });
+    sendLocalPdf(
+      res,
+      next,
+      localStoragePath(servedFile.key),
+      `${book.slug}-${servedFile.language}.pdf`,
+      () => releaseDownload(localQuota.entitlementId)
+    );
   } catch (error) {
     next(error);
   }
@@ -1438,9 +1531,13 @@ router.get('/books/:slug/sample-download', authenticate, async (req, res, next) 
     res.on('close', () => {
       if (!res.writableFinished) void releaseDownload(sampleQuota.entitlementId);
     });
-    res.download(SAMPLE_EBOOK_PATH, `${book.slug}.pdf`, (error) => {
-      if (error) next(error);
-    });
+    sendLocalPdf(
+      res,
+      next,
+      SAMPLE_EBOOK_PATH,
+      `${book.slug}.pdf`,
+      () => releaseDownload(sampleQuota.entitlementId)
+    );
   } catch (error) {
     next(error);
   }
@@ -1485,7 +1582,10 @@ router.get('/media-assets/:id/file', optionalAuthenticate, async (req, res, next
       return res.status(403).json({ message: 'Accès au média non autorisé.', code: 'CONTENT_LOCKED' });
     }
     res.type(media.mimeType || 'application/octet-stream');
-    res.setHeader('Content-Disposition', 'inline');
+    // Images et vidéos s'affichent dans le navigateur, tout le reste (PDF
+    // compris) part en pièce jointe : ouvrir un PDF piégé sur l'origine de
+    // l'API exposerait l'application elle-même.
+    res.setHeader('Content-Disposition', contentDispositionFor(media.mimeType));
     res.sendFile(localStoragePath(media.storageKey), (error) => {
       if (error) next(error);
     });
@@ -1759,26 +1859,47 @@ router.get('/stories/:id/reviews', async (req, res, next) => {
   }
 });
 
-router.post('/stories/:id/reviews', authenticate, async (req, res, next) => {
-  try {
-    const storyId = parseId(req.params.id, 'Histoire');
-    const rating = Number(req.body.rating || 5);
-    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
-      return res.status(400).json({ message: 'La note doit être comprise entre 1 et 5.' });
+router.post(
+  '/stories/:id/reviews',
+  authenticate,
+  allowRoles('READER'),
+  validateBody(schemas.reviewSubmissionSchema),
+  async (req, res, next) => {
+    try {
+      const storyId = parseId(req.params.id, 'Histoire');
+      // L'histoire est vérifiée avant toute écriture : un identifiant inconnu
+      // partait sinon en violation de clé étrangère (500) au lieu d'un 404.
+      const story = await Story.findOne({ where: { id: storyId, status: 'published' } });
+      if (!story) {
+        return res.status(404).json({ message: 'Histoire introuvable.' });
+      }
+      const review = await sequelize.transaction(async (transaction) => {
+        const existing = await StoryReview.findOne({
+          where: { storyId, userId: req.user.id },
+          transaction,
+          lock: transaction.LOCK.UPDATE
+        });
+        if (existing) {
+          const conflict = new Error('Vous avez déjà publié un avis sur cette histoire.');
+          conflict.status = 409;
+          conflict.code = 'REVIEW_ALREADY_SUBMITTED';
+          throw conflict;
+        }
+        return StoryReview.create({
+          storyId,
+          userId: req.user.id,
+          title: req.body.title || '',
+          body: req.body.body,
+          rating: req.body.rating,
+          status: 'pending'
+        }, { transaction });
+      });
+      res.status(201).json(review);
+    } catch (error) {
+      next(error);
     }
-    const review = await StoryReview.create({
-      storyId,
-      userId: req.user.id,
-      title: String(req.body.title || '').slice(0, 255),
-      body: String(req.body.body || '').trim(),
-      rating,
-      status: 'pending'
-    });
-    res.status(201).json(review);
-  } catch (error) {
-    next(error);
   }
-});
+);
 
 router.get('/books/:id/reviews', async (req, res, next) => {
   try {
@@ -1823,19 +1944,16 @@ router.post('/books/:id/reviews', authenticate, async (req, res, next) => {
   }
 });
 
-router.post('/story-requests', async (req, res, next) => {
+router.post('/story-requests', validateBody(schemas.storyRequestSchema), async (req, res, next) => {
   try {
-    const title = String(req.body.title || '').trim();
-    const description = String(req.body.description || '').trim();
-    if (!title || !description) {
-      return res.status(400).json({ message: 'Le titre et la description de la demande sont requis.' });
-    }
+    // Le statut et le demandeur sont décidés par le serveur : le schéma strict
+    // rejette (422) tout champ supplémentaire, dont `status` ou `userId`.
     const request = await StoryRequest.create({
       userId: req.user ? req.user.id : null,
-      title,
-      description,
-      source: String(req.body.source || '').trim() || null,
-      contactEmail: String(req.body.contactEmail || '').trim() || null,
+      title: req.body.title,
+      description: req.body.description,
+      source: req.body.source || null,
+      contactEmail: req.body.contactEmail || null,
       status: 'new'
     });
     res.status(201).json(request);
@@ -1852,6 +1970,7 @@ router.get('/events', async (req, res, next) => {
       order: [['startsAt', 'ASC']],
       limit: Math.min(50, Math.max(1, Number(req.query.limit) || 20))
     });
+    setPublicCache(res);
     res.json(events.map((event) => ({
       id: event.id,
       slug: event.slug,
@@ -1889,7 +2008,7 @@ router.get('/events/:id/leaderboard', async (req, res, next) => {
   }
 });
 
-router.post('/events/:id/entries', authenticate, async (req, res, next) => {
+router.post('/events/:id/entries', authenticate, validateBody(schemas.eventEntrySchema), async (req, res, next) => {
   try {
     const event = await CommunityEvent.findOne({
       where: { id: parseId(req.params.id, 'Événement'), status: 'published' }
@@ -1897,7 +2016,9 @@ router.post('/events/:id/entries', authenticate, async (req, res, next) => {
     if (!event || new Date() < event.startsAt || new Date() > event.endsAt) {
       return res.status(404).json({ message: 'Cet événement n’est pas ouvert aux participations.' });
     }
-    let score = Number.isSafeInteger(req.body.score) && req.body.score >= 0 ? req.body.score : 0;
+    // Le score ne vient jamais du navigateur : il ne peut être que celui d'une
+    // tentative de quiz réussie (0 pour un événement sans quiz).
+    let score = 0;
     if (event.quizId) {
       const attempt = await QuizAttempt.findOne({
         where: { quizId: event.quizId, userId: req.user.id, passed: true, finishedAt: { [Op.ne]: null } },
@@ -4010,7 +4131,14 @@ router.post('/admin/content/images', ...contentEditors, blockImageRateLimit, pub
   try {
     if (!req.file) return res.status(422).json({ message: 'Aucune image reçue.' });
     const kind = req.body.role === 'hero' ? 'hero' : req.body.role === 'block' ? 'block' : 'cover';
-    const result = await processStoryImage(req.file.buffer, { kind });
+    // L'entité et son identifiant, quand l'appelant les fournit, rangent les
+    // fichiers sous covers/<entité>/<id>/ ; `storageSegments` écarte toute
+    // valeur non sûre et retombe alors sur le rangement à plat.
+    const result = await processStoryImage(req.file.buffer, {
+      kind,
+      entity: req.body.entity,
+      entityId: req.body.entityId
+    });
     await recordAudit(req, 'UPLOAD_PUBLIC_IMAGE', 'MediaImage', null, {
       kind,
       bytes: req.file.size,
@@ -4075,6 +4203,12 @@ router.post('/admin/content/media/upload-url', ...contentEditors, validateBody(s
         return res.status(400).json({ message: 'Un fichier ebook ne peut être rattaché qu’à un livre numérique.' });
       }
     }
+    // Quota vérifié avant de créer la fiche : sans ce contrôle, un compte
+    // au quota épuisé pouvait ouvrir autant de dépôts qu'il voulait.
+    const quota = await storageQuotaState({ userId: req.user.id, MediaAsset });
+    if (quota.limitBytes && quota.remainingBytes <= 0) {
+      throw quotaExceededError(quota);
+    }
     const uploadKey = createMediaUploadKey();
     const storageKey = createMediaKey();
     const { language: bookLanguage, ...mediaBody } = req.body;
@@ -4105,7 +4239,8 @@ router.post('/admin/content/media/upload-url', ...contentEditors, validateBody(s
       mediaId: media.id,
       upload,
       completeUrl: `/admin/content/media/${media.id}/complete`,
-      maxBytes
+      maxBytes,
+      remainingBytes: quota.limitBytes ? quota.remainingBytes : null
     });
   } catch (error) {
     next(error);
@@ -4138,8 +4273,18 @@ router.post('/admin/content/media/:id/upload', ...contentEditors, uploadLocalMed
     if (req.file.size > getMaxDocumentBytes()) {
       throw uploadError('The uploaded file exceeds the configured limit.', 413, 'UPLOAD_TOO_LARGE');
     }
+    // Un ebook est vérifié et compacté à l'envoi, une seule fois : la
+    // finalisation ne relit plus le fichier. Un PDF tronqué ou illisible est
+    // refusé ici (422 INVALID_PDF), avant toute écriture définitive.
+    let storedBytes = req.file.size;
+    if (media.mediaType === 'ebook' || media.mimeType === 'application/pdf') {
+      const normalized = await normalizePdfBuffer(await fs.promises.readFile(req.file.path));
+      if (normalized.compressed) await fs.promises.writeFile(req.file.path, normalized.buffer);
+      storedBytes = normalized.bytes;
+    }
+    await assertStorageQuota({ userId: req.user.id, incomingBytes: storedBytes, MediaAsset });
     await storeLocalUploadFile({ sourcePath: req.file.path, key: media.metadata.uploadKey });
-    res.status(201).json({ uploaded: true });
+    res.status(201).json({ uploaded: true, bytes: storedBytes });
   } catch (error) {
     next(error);
   } finally {
@@ -4162,12 +4307,31 @@ router.post('/admin/content/media/:id/complete', ...contentEditors, async (req, 
     if (!media.metadata?.uploadPending || !media.metadata.uploadKey) {
       return res.status(409).json({ message: 'Ce dépôt est déjà finalisé ou ne possède pas de fichier en attente.' });
     }
-    const metadata = await getDocumentMetadata(media.metadata.uploadKey);
+    let metadata;
+    try {
+      metadata = await getDocumentMetadata(media.metadata.uploadKey);
+    } catch (error) {
+      if (error?.code === 'ENOENT') {
+        // Fichier en attente absent (envoi jamais terminé, ou supprimé après un
+        // refus de quota) : 409 explicite plutôt qu'un 500 ENOENT.
+        throw uploadError('Aucun fichier en attente pour ce média.', 409, 'UPLOAD_MISSING');
+      }
+      throw error;
+    }
     const fileSize = Number(metadata.ContentLength);
     if (!metadata.ETag || !Number.isFinite(fileSize) || fileSize < 1 ||
       fileSize > getMaxDocumentBytes() || metadata.ContentType !== media.mimeType ||
       metadata.DetectedContentType !== media.mimeType) {
       throw uploadError('The uploaded file failed type or size validation.', 400, 'INVALID_UPLOAD');
+    }
+    // Quota vérifié sur la taille réellement déposée, avant promotion : en cas
+    // de refus, l'objet en attente est supprimé et la fiche reste en attente
+    // pour un nouvel envoi (aucun orphelin, aucun média finalisé).
+    try {
+      await assertStorageQuota({ userId: req.user.id, incomingBytes: fileSize, MediaAsset });
+    } catch (error) {
+      await deleteDocumentObject(media.metadata.uploadKey);
+      throw error;
     }
     await promoteUploadedMedia({
       sourceKey: media.metadata.uploadKey,
@@ -4175,6 +4339,8 @@ router.post('/admin/content/media/:id/complete', ...contentEditors, async (req, 
       etag: metadata.ETag
     });
     await deleteDocumentObject(media.metadata.uploadKey);
+    // Taille réellement stockée : c'est elle qui alimente le quota de l'utilisateur.
+    media.size = fileSize;
     media.metadata = { ...media.metadata, uploadPending: false, uploadKey: undefined };
     await media.save();
     if (media.bookId && media.mediaType === 'ebook') {

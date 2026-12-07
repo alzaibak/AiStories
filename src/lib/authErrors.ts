@@ -50,6 +50,13 @@ const messages: Record<AuthLanguage, {
   }
 };
 
+/** Message displayed by the API client when a signup hits an existing email (409). */
+export const duplicateEmailMessages: Record<AuthLanguage, string> = {
+  ar: 'هذا البريد الإلكتروني مرتبط بحساب بالفعل. سجّل الدخول أو استخدم بريدًا آخر.',
+  en: 'This email address is already associated with an account. Sign in or use another address.',
+  fr: 'Cette adresse e-mail est déjà associée à un compte. Connectez-vous ou utilisez une autre adresse.'
+};
+
 export function localizeAuthError(error: unknown, language: AuthLanguage): string {
   const message = error instanceof Error
     ? error.message.toLowerCase()

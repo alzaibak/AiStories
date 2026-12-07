@@ -100,5 +100,5 @@ At 360 px width, in Arabic RTL then French LTR, in light, sepia and dark:
   API accepts collection cover/banner and part illustration fields.
 - Server-side focal-point cropping is not applied to derivatives; the focal
   point is used by CSS `object-position` on cards, hero and share previews.
-- S3 deployments must serve `public_uploads` through `PUBLIC_MEDIA_BASE_URL`;
+- Deployments must serve `public_uploads` through `PUBLIC_MEDIA_BASE_URL`;
   local storage is served by Express at `/uploads/public`.

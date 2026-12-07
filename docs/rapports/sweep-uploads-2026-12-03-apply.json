@@ -1,0 +1,39 @@
+{
+  "dryRun": false,
+  "startedAt": "2026-12-03T10:45:58.847Z",
+  "finishedAt": "2026-12-03T10:45:59.402Z",
+  "storageScanned": true,
+  "scanned": {
+    "files": 5,
+    "pendingUploads": 0,
+    "deletionJobs": 0
+  },
+  "pendingUploads": {
+    "planned": [],
+    "deleted": [],
+    "failed": [],
+    "skipped": []
+  },
+  "orphans": {
+    "detected": [
+      "local/private-story-media/2680cf4f-8c8e-4513-a4a3-9208a516c441"
+    ],
+    "deleted": [
+      "local/private-story-media/2680cf4f-8c8e-4513-a4a3-9208a516c441"
+    ],
+    "failed": []
+  },
+  "directories": {
+    "removed": []
+  },
+  "deletionJobs": {
+    "due": 0,
+    "planned": [],
+    "succeeded": [],
+    "failed": [],
+    "exhausted": [],
+    "skipped": []
+  },
+  "errors": [],
+  "storageDriver": "local"
+}

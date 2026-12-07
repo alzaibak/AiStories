@@ -1,5 +1,6 @@
 const crypto = require('node:crypto');
 const { Op } = require('sequelize');
+const { logError } = require('./errorLogging');
 const {
   BadgeAward,
   BadgeType,
@@ -557,7 +558,7 @@ async function releaseExpiredMysteryBoxReservations(limit = 50) {
       await transaction.commit();
     } catch (error) {
       if (!transaction.finished) await transaction.rollback();
-      console.error('Échec de la libération d’une réservation Mystery Box :', error);
+      logError('Échec de la libération d’une réservation Mystery Box :', error);
     }
   }
   return released;
@@ -595,28 +596,39 @@ function purchaseLanguage(user) {
   return ['ar', 'en', 'fr'].includes(user?.language) ? user.language : 'ar';
 }
 
+/**
+ * Variables du modèle `mystery_box_purchase` pour une langue donnée. Partagé
+ * entre l'envoi direct (PayPal, relances) et la mise en file du webhook Stripe,
+ * pour que les deux chemins rendent exactement le même message.
+ */
+function mysteryBoxPurchaseEmailVariables(purchase, language) {
+  const snapshot = purchase.boxSnapshot || {};
+  const items = (snapshot.items || [])
+    .map((item) => `${localizedItemField(item, language, 'displayName') || item.displayName} ×${item.quantity || 1}`)
+    .join(' · ');
+  return {
+    boxTitle: localizedBoxField(snapshot, language, 'title') || snapshot.title || '',
+    items,
+    total: purchase.amountTotal,
+    currency: purchase.currency,
+    deliveryEstimate: deliveryEstimateFor(language, snapshot.shipping) || '—',
+    actionUrl: `${getClientAppUrl()}/${language}/profile?tab=mystery-boxes`
+  };
+}
+
 async function sendMysteryBoxPurchaseEmail(purchaseId) {
   const purchase = await MysteryBoxPurchase.findByPk(purchaseId, {
     include: [{ model: User, as: 'user', attributes: ['id', 'firstName', 'language', 'email'] }]
   });
   if (!purchase?.user) return false;
   const language = purchaseLanguage(purchase.user);
-  const snapshot = purchase.boxSnapshot || {};
-  const items = (snapshot.items || [])
-    .map((item) => `${localizedItemField(item, language, 'displayName') || item.displayName} ×${item.quantity || 1}`)
-    .join(' · ');
   const sent = await sendTemplateEmail({
     templateCode: 'mystery_box_purchase',
     to: purchase.user.email,
     language,
     variables: {
       firstName: purchase.user.firstName,
-      boxTitle: localizedBoxField(snapshot, language, 'title') || snapshot.title || '',
-      items,
-      total: purchase.amountTotal,
-      currency: purchase.currency,
-      deliveryEstimate: deliveryEstimateFor(language, snapshot.shipping) || '—',
-      actionUrl: `${getClientAppUrl()}/${language}/profile?tab=mystery-boxes`
+      ...mysteryBoxPurchaseEmailVariables(purchase, language)
     },
     purpose: 'mystery box purchase confirmation'
   });
@@ -682,7 +694,7 @@ async function markMysteryBoxShipped(purchaseId, { trackingNumber, carrier, ship
     try {
       emailSent = await sendMysteryBoxShippingEmail(purchase.id);
     } catch (error) {
-      console.error('Échec de l’e-mail d’expédition Mystery Box :', error);
+      logError('Échec de l’e-mail d’expédition Mystery Box :', error);
     }
   }
   return { purchase: await MysteryBoxPurchase.findByPk(purchase.id), emailSent };
@@ -763,6 +775,7 @@ module.exports = {
   createMysteryBoxReservation,
   releaseMysteryBoxReservation,
   releaseUserReservations,
+  mysteryBoxPurchaseEmailVariables,
   settleMysteryBoxPurchase,
   refundMysteryBoxPurchase,
   releaseExpiredMysteryBoxReservations,

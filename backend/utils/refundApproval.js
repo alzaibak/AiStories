@@ -55,8 +55,11 @@ function assertSecondApprover({ requestedByAdminId, approver }) {
 function orderRefundableAmountMinor(order) {
   const paid = order?.paidAmount === null || order?.paidAmount === undefined ? order?.total : order.paidAmount;
   const value = Number(paid);
+  const refunded = Number(order?.refundedAmount ?? 0);
   if (!Number.isFinite(value) || value <= 0) return null;
-  return Math.round(value * 100);
+  if (!Number.isFinite(refunded) || refunded < 0) return null;
+  const remaining = Math.round(value * 100) - Math.round(refunded * 100);
+  return remaining > 0 ? remaining : null;
 }
 
 /**
@@ -88,13 +91,19 @@ async function approveRefundApproval({ store, approval, approver, execute }) {
     throw refundError(409, 'This refund is no longer awaiting approval.', 'REFUND_APPROVAL_NOT_PENDING');
   }
   assertSecondApprover({ requestedByAdminId: approval.requestedByAdminId, approver });
+  // Atomic claim (`UPDATE ... WHERE status = 'pending'`): of two concurrent
+  // approvals only one updates the row, the other stops without executing.
   const approved = await store.markApproved(approval, approver);
+  if (!approved) {
+    throw refundError(409, 'This refund is no longer awaiting approval.', 'REFUND_APPROVAL_NOT_PENDING');
+  }
   try {
     const result = await execute(approved);
     await store.markExecuted(approved, result);
     return result;
   } catch (error) {
-    // The approval stays pending so the second admin can retry the execution.
+    // Only the request that won the claim gets here, so it is the one that puts
+    // the approval back to pending; a losing request never executes or resets.
     await store.recordFailure(approved, error);
     throw error;
   }
@@ -105,12 +114,55 @@ async function rejectRefundApproval({ store, approval, approver, note }) {
     throw refundError(409, 'This refund is no longer awaiting approval.', 'REFUND_APPROVAL_NOT_PENDING');
   }
   assertSecondApprover({ requestedByAdminId: approval.requestedByAdminId, approver });
-  await store.markRejected(approval, approver, note);
+  const rejected = await store.markRejected(approval, approver, note);
+  if (!rejected) {
+    throw refundError(409, 'This refund is no longer awaiting approval.', 'REFUND_APPROVAL_NOT_PENDING');
+  }
   return {
     id: approval.id,
     orderId: approval.orderId,
     status: 'rejected',
     approvedByAdminId: approver.id
+  };
+}
+
+/**
+ * Sequelize-backed store for the four-eyes circuit.
+ *
+ * Every transition is conditional (`WHERE status = <from>`): the status of the
+ * row decides who wins, never the copy each request read before. A lost claim
+ * returns null and the caller must not run the provider refund.
+ */
+function createRefundApprovalStore(model) {
+  async function transition(id, fromStatus, values) {
+    const [changed] = await model.update(values, { where: { id, status: fromStatus } });
+    if (!changed) return null;
+    return model.findByPk(id);
+  }
+  return {
+    findPending: (orderId) => model.findOne({ where: { orderId, status: 'pending' } }),
+    create: (values) => model.create({ ...values, status: 'pending' }),
+    markApproved: (approval, approver) => transition(approval.id, 'pending', {
+      status: 'approved',
+      approvedByAdminId: approver.id,
+      approvedAt: new Date()
+    }),
+    markExecuted: (approval, result) => transition(approval.id, 'approved', {
+      status: 'executed',
+      executedAt: new Date(),
+      stripeRefundId: result?.refundId || null,
+      failureReason: null
+    }),
+    recordFailure: (approval, error) => transition(approval.id, 'approved', {
+      status: 'pending',
+      failureReason: String(error?.message || 'Stripe refund failed').slice(0, 1000)
+    }),
+    markRejected: (approval, approver, note) => transition(approval.id, 'pending', {
+      status: 'rejected',
+      approvedByAdminId: approver.id,
+      rejectedAt: new Date(),
+      note: note || null
+    })
   };
 }
 
@@ -136,6 +188,7 @@ module.exports = {
   requiresSecondApproval,
   assertSecondApprover,
   orderRefundableAmountMinor,
+  createRefundApprovalStore,
   requestRefundApproval,
   approveRefundApproval,
   rejectRefundApproval,

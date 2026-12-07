@@ -46,7 +46,7 @@
 
 Plus : 1 formule `qa-mensuel` (9,90 €/mois, translations ar/en/fr) et 1 campagne de dons `qa-campagne` (objectif 5 000 €, active), créées uniquement parce que la base n'en contenait aucune.
 
-Mot de passe commun : `QaPass!2026x` (dans `scripts/qa/seed-qa.cjs`).
+Mot de passe commun : celui de la variable d’environnement `QA_SEED_PASSWORD` (non versionnée). `scripts/qa/seed-qa.cjs` et les specs Playwright la lisent depuis l’environnement et refusent de démarrer si elle est absente.
 
 ### 2.3 Harnais Playwright
 

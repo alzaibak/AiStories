@@ -4,9 +4,10 @@
  *
  *   node scripts/seed-badge-demo.js
  *
- * All passwords are "DemoReader2026!" — remove these accounts before production.
+ * Passwords come from DEMO_SEED_PASSWORD; the script refuses to run in production.
  */
 require('dotenv').config();
+const { logError } = require('../utils/errorLogging');
 const {
   sequelize,
   User,
@@ -22,7 +23,16 @@ const {
 const { hashPassword } = require('../utils/security');
 const engine = require('../utils/badges/engine');
 
-const DEMO_PASSWORD = 'DemoReader2026!';
+// Mot de passe des comptes de démonstration : jamais versionné (DEMO_SEED_PASSWORD).
+const DEMO_PASSWORD = String(process.env.DEMO_SEED_PASSWORD || '').trim();
+if (process.env.NODE_ENV === 'production') {
+  console.error('Demo seed refused: this script creates demo accounts and must never run in production (NODE_ENV=production).');
+  process.exit(1);
+}
+if (DEMO_PASSWORD.length < 12) {
+  console.error('DEMO_SEED_PASSWORD is missing or shorter than 12 characters. Set it in the environment; no default value is provided.');
+  process.exit(1);
+}
 const DEMO_USERS = [
   { email: 'demo.new@recis-islamiques.test', firstName: 'Nour', lastName: 'Débutante' },
   { email: 'demo.reader@recis-islamiques.test', firstName: 'Samir', lastName: 'Lecteur' },
@@ -151,7 +161,7 @@ async function main() {
 }
 
 main().catch(async (error) => {
-  console.error('Demo seed failed:', error);
+  logError('Demo seed failed:', error);
   try {
     await sequelize.close();
   } catch (closeError) {

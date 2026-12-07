@@ -408,6 +408,8 @@ const MediaAsset = sequelize.define('MediaAsset', {
   storageKey: { type: DataTypes.STRING(1024), allowNull: true },
   externalUrl: { type: DataTypes.STRING(1000), allowNull: true },
   mimeType: { type: DataTypes.STRING(150), allowNull: true },
+  // Taille réellement stockée, renseignée à la finalisation du dépôt.
+  size: { type: DataTypes.BIGINT, allowNull: true },
   depictionPolicyConfirmed: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   metadata: { type: DataTypes.JSON, allowNull: false, defaultValue: {} }
 }, { ...timestamps, tableName: 'media_assets' });
@@ -436,7 +438,19 @@ const StoreCartItem = sequelize.define('StoreCartItem', {
   format: { type: DataTypes.ENUM('print', 'ebook'), allowNull: true },
   // Chosen ebook PDF language, fixed when the reader adds it to the cart.
   language: { type: DataTypes.STRING(5), allowNull: true }
-}, { ...timestamps, tableName: 'store_cart_items', indexes: [{ unique: true, fields: ['cartId', 'bookId'] }] });
+}, {
+  ...timestamps,
+  tableName: 'store_cart_items',
+  // Aligné sur la migration 048 : une ligne par (livre, format, langue), pour que
+  // les PDF arabe, anglais et français coexistent dans le panier. L'ancienne
+  // contrainte unique (cartId, bookId) contredisait ce cas et faisait échouer
+  // `sequelize.sync()` dès qu'un panier contenait deux langues du même livre.
+  indexes: [{
+    name: 'store_cart_items_line_key',
+    unique: true,
+    fields: ['cartId', 'bookId', 'format', 'language']
+  }]
+});
 
 const StoreOrder = sequelize.define('StoreOrder', {
   id,
@@ -483,6 +497,8 @@ const StoreOrder = sequelize.define('StoreOrder', {
   // Amount Stripe actually captured (session.amount_total). Percentage coupons
   // also apply to shipping, so this is the only exact refund cap.
   paidAmount: { type: DataTypes.DECIMAL(10, 2), allowNull: true },
+  // Running total already refunded by PayPal, in the order currency.
+  refundedAmount: { type: DataTypes.DECIMAL(10, 2), allowNull: false, defaultValue: 0 },
   shippingAddress: { type: DataTypes.JSON, allowNull: true },
   // "card" is paid through Stripe Checkout; "paypal" is approved on PayPal
   // and captured server-side, never in the browser.
@@ -830,7 +846,8 @@ const ScheduledReminder = sequelize.define('ScheduledReminder', {
   dedupeKey: { type: DataTypes.STRING(255), allowNull: true, unique: true },
   scheduledAt: { type: DataTypes.DATE, allowNull: false },
   sentAt: { type: DataTypes.DATE, allowNull: true },
-  status: { type: DataTypes.ENUM('pending', 'sent', 'cancelled'), allowNull: false, defaultValue: 'pending' },
+  status: { type: DataTypes.ENUM('pending', 'sent', 'cancelled', 'failed'), allowNull: false, defaultValue: 'pending' },
+  attempts: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
   metadata: { type: DataTypes.JSON, allowNull: false, defaultValue: {} }
 }, { ...timestamps, tableName: 'scheduled_reminders', indexes: [{ fields: ['status', 'scheduledAt'] }] });
 
@@ -950,6 +967,17 @@ const CampaignUpdate = sequelize.define('CampaignUpdate', {
   publishedAt: { type: DataTypes.DATE, allowNull: true }
 }, { ...timestamps, tableName: 'campaign_updates', indexes: [{ fields: ['campaignId', 'publishedAt'] }] });
 
+/** File de réessai des suppressions de fichiers privés qui ont échoué (lot 2). */
+const StorageDeletionJob = sequelize.define('StorageDeletionJob', {
+  id,
+  storageKey: { type: DataTypes.STRING(500), allowNull: false, unique: true },
+  attempts: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+  // null = abandonnée après le nombre maximal de tentatives (plus jamais rejouée).
+  nextAttemptAt: { type: DataTypes.DATE, allowNull: true },
+  lastError: { type: DataTypes.TEXT, allowNull: true },
+  source: { type: DataTypes.STRING(80), allowNull: true }
+}, { ...timestamps, tableName: 'storage_deletion_jobs', indexes: [{ fields: ['nextAttemptAt'] }] });
+
 const models = {
   Collection, Story, StoryPart, StoryPartBlock, StoryVideo, Quiz, Question, QuizOption, QuizAttempt, ReadingProgress,
   Book, SlugRedirect, AdminPasswordReset, MediaAsset, StyleGuide, StoreCart, StoreCartItem, StoreOrder, StoreOrderItem,
@@ -960,7 +988,7 @@ const models = {
   CommunityEvent, EventEntry, Team, TeamMember, DonationCampaign, Donation, RecurringDonation, PromoCode, PromoCodeRedemption,
   EmailTemplate, ScheduledReminder, PolicyPage,
   StoreOrderEvent, StripeEvent, PaypalEvent, DownloadToken, DownloadLog, SecurityEvent,
-  DonationTier, CampaignItem, DistributionPlace, CampaignUpdate
+  DonationTier, CampaignItem, DistributionPlace, CampaignUpdate, StorageDeletionJob
 };
 
 Collection.hasMany(Story, { foreignKey: 'collectionId', as: 'stories' });

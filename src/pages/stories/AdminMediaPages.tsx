@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useStoryAuth } from '@/contexts/StoryAuthContext';
 import { api } from '@/lib/api';
-import { translateText, type SiteLanguage } from '@/lib/localization';
+import { UploadProgress } from '@/components/content/UploadProgress';
+import { useAdminLanguage } from '@/hooks/useLanguage';
+import { SITE_LANGUAGES, translateText as t, type SiteLanguage } from '@/lib/localization';
 
 type Language = SiteLanguage;
 type AdminStory = { id: number; title: string; slug: string; parts?: Array<{ id: number; partNumber: number; title: string }> };
@@ -36,17 +38,8 @@ type MediaAsset = {
 type PageResponse<T> = { items: T[]; total: number; page: number; limit: number };
 type LanguageText = Record<Language, { title: string; description: string }>;
 
-const languageCodes: Language[] = ['ar', 'en', 'fr'];
+const languageCodes: Language[] = SITE_LANGUAGES;
 const inputClass = 'mt-1 w-full rounded-xl border border-emerald-950/15 px-3 py-2.5';
-
-function useAdminLanguage() {
-  const { locale = 'ar' } = useParams();
-  return (['ar', 'en', 'fr'].includes(locale) ? locale : 'ar') as Language;
-}
-
-function t(text: string, language: Language) {
-  return translateText(text, language);
-}
 
 function PageShell({ title, children }: { title: string; children: React.ReactNode }) {
   const language = useAdminLanguage();
@@ -83,6 +76,7 @@ export function AdminVideosPage() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -270,6 +264,7 @@ export function AdminMediaLibraryPage() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -296,25 +291,30 @@ export function AdminMediaLibraryPage() {
     setError(null);
     setNotice(null);
     try {
+      const isImage = file.type.startsWith('image/');
       const mediaType = file.type.startsWith('video/') ? 'video' : file.type === 'application/pdf' ? 'ebook' : 'image';
+      // Une image est compressée avant d'enregistrer le dépôt : le nom et le
+      // type MIME déclarés doivent correspondre aux octets réellement envoyés
+      // (le serveur refuse un contenu qui ne correspond pas au type annoncé).
+      let upload = file;
+      if (isImage) {
+        setProgress(0);
+        upload = await api.prepareImage(file, (value) => setProgress(value * 0.3));
+      }
       const request = await api.post<{
-        upload: { driver: 'local' | 's3'; url: string; fields: Record<string, string> };
+        upload: { driver: 'local'; url: string; fields: Record<string, string> };
         completeUrl: string;
       }>('/admin/content/media/upload-url', {
         mediaType,
-        fileName: file.name,
-        mimeType: file.type,
+        fileName: upload.name,
+        mimeType: upload.type,
         depictionPolicyConfirmed: true,
         altText: { ar: altText }
       });
-      if (request.upload.driver === 'local') {
-        await api.uploadFile(request.upload.url, file);
+      if (isImage) {
+        await api.uploadImage(request.upload.url, upload, undefined, setProgress, { prepared: upload });
       } else {
-        const formData = new FormData();
-        Object.entries(request.upload.fields).forEach(([name, value]) => formData.append(name, value));
-        formData.append('file', file);
-        const response = await fetch(request.upload.url, { method: 'POST', body: formData });
-        if (!response.ok) throw new Error(t('فشل تحميل الملف إلى التخزين.', language));
+        await api.uploadFile(request.upload.url, upload);
       }
       await api.post(request.completeUrl, {});
       setNotice(t('تم تحميل الملف والتحقق منه.', language));
@@ -324,6 +324,7 @@ export function AdminMediaLibraryPage() {
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t('تعذر تحميل الملف.', language));
     } finally {
+      setProgress(null);
       setBusy(false);
     }
   }
@@ -348,6 +349,7 @@ export function AdminMediaLibraryPage() {
       <label className="text-sm font-semibold">{t('النص البديل بالعربية', language)}<input value={altText} onChange={(event) => setAltText(event.target.value)} className={inputClass} /></label>
       <p className="text-sm text-slate-500 md:col-span-3">{t('حد الحجم الافتراضي 20 ميغابايت؛ يمكن تغييره عبر STORAGE_MAX_UPLOAD_BYTES.', language)}</p>
       <button disabled={busy || !file} className="rounded-full bg-emerald-900 px-5 py-2.5 font-bold text-white disabled:opacity-50 md:col-span-3">{busy ? t('جارٍ التحميل…', language) : t('تحميل إلى المكتبة', language)}</button>
+      {progress !== null && <div className="md:col-span-3"><UploadProgress value={progress} language={language} /></div>}
     </form>
     <div className="flex gap-3"><input value={search} onChange={(event) => { setPage(1); setSearch(event.target.value); }} placeholder={t('بحث باسم الملف', language)} className="flex-1 rounded-xl border border-slate-200 px-4 py-2" /><Link to="../videos" className="rounded-xl border px-4 py-2 font-bold">{t('الفيديوهات', language)}</Link></div>
     {error && <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-800">{error}</p>}

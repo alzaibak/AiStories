@@ -85,26 +85,71 @@ function applyTotalCost(values, existing = null) {
   return values;
 }
 
-async function campaignDto(campaign, language) {
-  const donations = await paidDonations(campaign.id);
-  const state = campaignState(campaign, donations);
-  const [tiers, items, places, updates] = await Promise.all([
-    DonationTier.findAll({ where: { campaignId: campaign.id, isActive: true }, order: [['sortOrder', 'ASC'], ['amount', 'ASC']] }),
+const CAMPAIGN_DONATION_ATTRIBUTES = [
+  'id', 'userId', 'amount', 'unitsSponsored', 'currency', 'isAnonymous', 'displayName',
+  'paidAt', 'createdAt', 'status', 'campaignId'
+];
+
+function groupByCampaign(rows) {
+  const grouped = new Map();
+  for (const row of rows) {
+    const key = Number(row.campaignId);
+    const current = grouped.get(key);
+    if (current) current.push(row);
+    else grouped.set(key, [row]);
+  }
+  return grouped;
+}
+
+/**
+ * Charge en 5 requêtes les relations de N campagnes (au lieu de 5 × N) : les
+ * identifiants partent ensemble dans un `IN`, puis les lignes sont réparties
+ * par campagne. L'ordre de chaque requête est celui de l'ancienne version, donc
+ * les listes restituées sont identiques (dont le `limit: 20` des actualités,
+ * appliqué par campagne après regroupement).
+ */
+async function loadCampaignRelations(campaignIds, now = new Date()) {
+  const ids = campaignIds.length ? campaignIds : [null];
+  const [donations, tiers, items, places, updates] = await Promise.all([
+    Donation.findAll({
+      where: { campaignId: { [Op.in]: ids }, status: 'paid' },
+      attributes: CAMPAIGN_DONATION_ATTRIBUTES
+    }),
+    DonationTier.findAll({
+      where: { campaignId: { [Op.in]: ids }, isActive: true },
+      order: [['sortOrder', 'ASC'], ['amount', 'ASC']]
+    }),
     CampaignItem.findAll({
-      where: { campaignId: campaign.id },
+      where: { campaignId: { [Op.in]: ids } },
       include: [{ model: Book, as: 'book', attributes: ['id', 'slug', 'title', 'cover'] }],
       order: [['id', 'ASC']]
     }),
     DistributionPlace.findAll({
-      where: { campaignId: campaign.id, isPublic: true },
+      where: { campaignId: { [Op.in]: ids }, isPublic: true },
       order: [['plannedQuantity', 'DESC'], ['id', 'ASC']]
     }),
     CampaignUpdate.findAll({
-      where: { campaignId: campaign.id, publishedAt: { [Op.ne]: null, [Op.lte]: new Date() } },
-      order: [['publishedAt', 'DESC']],
-      limit: 20
+      where: { campaignId: { [Op.in]: ids }, publishedAt: { [Op.ne]: null, [Op.lte]: now } },
+      order: [['publishedAt', 'DESC']]
     })
   ]);
+  return {
+    donations: groupByCampaign(donations),
+    tiers: groupByCampaign(tiers),
+    items: groupByCampaign(items),
+    places: groupByCampaign(places),
+    updates: groupByCampaign(updates)
+  };
+}
+
+function campaignDto(campaign, language, relations) {
+  const campaignId = Number(campaign.id);
+  const donations = relations.donations.get(campaignId) || [];
+  const state = campaignState(campaign, donations);
+  const tiers = relations.tiers.get(campaignId) || [];
+  const items = relations.items.get(campaignId) || [];
+  const places = relations.places.get(campaignId) || [];
+  const updates = (relations.updates.get(campaignId) || []).slice(0, 20);
   const supporters = donations
     .filter((donation) => !donation.isAnonymous && donation.displayName)
     .slice(0, 50)
@@ -134,6 +179,9 @@ async function campaignDto(campaign, language) {
     amountReached: state.amountReached,
     unitsReached: state.unitsReached,
     canDonate: state.canDonate,
+    // The donation form only offers PayPal when the server can create and
+    // capture an order; Stripe stays the default payment method.
+    paypalEnabled: paypal.configured(),
     allowRecurring: campaign.allowRecurring,
     allowAnonymous: campaign.allowAnonymous,
     allowCustomAmount: campaign.allowCustomAmount,
@@ -206,8 +254,9 @@ router.get('/donation-campaigns', async (req, res, next) => {
       order: [['createdAt', 'DESC']],
       limit
     });
+    const relations = await loadCampaignRelations(campaigns.map((campaign) => campaign.id));
     res.set('Cache-Control', 'public, max-age=30');
-    res.json(await Promise.all(campaigns.map((campaign) => campaignDto(campaign, language))));
+    res.json(campaigns.map((campaign) => campaignDto(campaign, language, relations)));
   } catch (error) {
     next(error);
   }
@@ -228,7 +277,7 @@ router.get('/donation-campaigns/:slug', async (req, res, next) => {
     });
     if (!campaign) return res.status(404).json({ message: 'Campaign not found.', code: 'CAMPAIGN_NOT_FOUND' });
     res.set('Cache-Control', 'public, max-age=15');
-    res.json(await campaignDto(campaign, language));
+    res.json(campaignDto(campaign, language, await loadCampaignRelations([campaign.id])));
   } catch (error) {
     next(error);
   }

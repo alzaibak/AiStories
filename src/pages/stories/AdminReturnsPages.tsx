@@ -17,7 +17,8 @@ import {
 } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '@/lib/api';
-import { translateText, type SiteLanguage } from '@/lib/localization';
+import { useAdminLanguage } from '@/hooks/useLanguage';
+import { SITE_LANGUAGES, translateText as t, type SiteLanguage } from '@/lib/localization';
 
 type Language = SiteLanguage;
 
@@ -167,15 +168,6 @@ const EVENT_LABELS: Record<string, string> = {
 };
 
 const inputClass = 'mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal outline-none focus:border-emerald-700';
-
-function useAdminLanguage(): Language {
-  const { locale = 'ar' } = useParams();
-  return (['ar', 'en', 'fr'].includes(locale) ? locale : 'ar') as Language;
-}
-
-function t(text: string, language: Language) {
-  return translateText(text, language);
-}
 
 function money(value: string | number | null | undefined, currency = 'EUR', language: Language = 'ar') {
   const amount = Number(value || 0);
@@ -829,7 +821,7 @@ export function AdminReturnSettingsPage() {
       <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5">
         <h2 className="text-lg font-extrabold">{t('نص السياسة والشروط', language)}</h2>
         <div className="flex gap-2">
-          {(['ar', 'en', 'fr'] as const).map((code) => <button key={code} type="button" onClick={() => setTextTab(code)} className={`rounded-lg px-3 py-1.5 text-xs font-bold ${textTab === code ? 'bg-emerald-900 text-white' : 'border border-slate-200'}`}>{code.toUpperCase()}</button>)}
+          {SITE_LANGUAGES.map((code) => <button key={code} type="button" onClick={() => setTextTab(code)} className={`rounded-lg px-3 py-1.5 text-xs font-bold ${textTab === code ? 'bg-emerald-900 text-white' : 'border border-slate-200'}`}>{code.toUpperCase()}</button>)}
         </div>
         <label className="block text-sm font-semibold">{t('نص السياسة', language)}<textarea rows={5} dir={textTab === 'ar' ? 'rtl' : 'ltr'} value={settings.policyText[textTab] || ''} onChange={(event) => update({ policyText: { ...settings.policyText, [textTab]: event.target.value } })} className={inputClass} /></label>
         <label className="block text-sm font-semibold">{t('شروط القبول', language)}<textarea rows={3} dir={textTab === 'ar' ? 'rtl' : 'ltr'} value={settings.conditionText[textTab] || ''} onChange={(event) => update({ conditionText: { ...settings.conditionText, [textTab]: event.target.value } })} className={inputClass} /></label>

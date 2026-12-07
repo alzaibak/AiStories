@@ -1,0 +1,9 @@
+# security.txt — RFC 9116
+# ADRESSE À CONFIRMER : remplacer security@dipahnt.fr par une boîte réellement
+# relevée avant publication (aucun contact n'existait dans SECURITY.md).
+
+Contact: mailto:security@dipahnt.fr
+Expires: 2027-12-31T23:59:59.000Z
+Preferred-Languages: fr, en, ar
+Canonical: https://www.dipahnt.fr/.well-known/security.txt
+Policy: https://www.dipahnt.fr/policy

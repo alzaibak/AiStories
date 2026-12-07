@@ -163,9 +163,9 @@ export default {
       },
       fontFamily: {
         sans: ['Inter', 'sans-serif'],
-        ui: ['IBM Plex Sans Arabic', 'Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
-        reading: ['Source Serif 4', 'Amiri', 'Georgia', 'serif'],
-        display: ['Reem Kufi', 'IBM Plex Sans Arabic', 'serif'],
+        ui: ['IBM Plex Sans Arabic', 'IBM Plex Sans Arabic Fallback', 'Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+        reading: ['Source Serif 4', 'Source Serif 4 Fallback', 'Amiri', 'Georgia', 'serif'],
+        display: ['Reem Kufi', 'IBM Plex Sans Arabic', 'IBM Plex Sans Arabic Fallback', 'serif'],
       },
       boxShadow: {
         soft: 'var(--shadow-soft)',

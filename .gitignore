@@ -34,3 +34,7 @@ backend/public_uploads/
 
 # Script local de vérification QA (force brute OTP), jamais versionné.
 backend/.tmp-crack.cjs
+# Artefacts temporaires de diagnostic (ex. .tmp-crack.cjs, outil de cassage d’OTP)
+.tmp-*
+# PID local du serveur de mesure (backend/scripts/perf), jamais versionné.
+server-measure.pid

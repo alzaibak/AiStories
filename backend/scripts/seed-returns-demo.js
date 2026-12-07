@@ -9,6 +9,7 @@
  * Idempotent: it reuses the demo reader and the book if they already exist.
  */
 require('dotenv').config();
+const { logError } = require('../utils/errorLogging');
 const {
   sequelize,
   User,
@@ -20,7 +21,16 @@ const {
 const { hashPassword } = require('../utils/security');
 
 const DEMO_EMAIL = 'demo.returns@recis-islamiques.test';
-const DEMO_PASSWORD = 'DemoReader2026!';
+// Mot de passe du compte de démonstration : jamais versionné (DEMO_SEED_PASSWORD).
+const DEMO_PASSWORD = String(process.env.DEMO_SEED_PASSWORD || '').trim();
+if (process.env.NODE_ENV === 'production') {
+  console.error('Returns demo seed refused: this script creates demo accounts and must never run in production (NODE_ENV=production).');
+  process.exit(1);
+}
+if (DEMO_PASSWORD.length < 12) {
+  console.error('DEMO_SEED_PASSWORD is missing or shorter than 12 characters. Set it in the environment; no default value is provided.');
+  process.exit(1);
+}
 const BOOK_SLUG = 'livre-retours-demo';
 const DELIVERY_FEE = '4.90';
 const BOOK_PRICE = '24.90';
@@ -138,7 +148,7 @@ async function main() {
   console.log('return policy: 30-day window, 14-day legal withdrawal');
 
   const { user, created } = await ensureReader();
-  console.log(`${created ? 'created' : 'kept'} reader ${user.email} (password ${DEMO_PASSWORD})`);
+  console.log(`${created ? 'created' : 'kept'} reader ${user.email} (password: DEMO_SEED_PASSWORD)`);
 
   const book = await ensureBook();
   console.log(`book ${book.slug}: ${BOOK_PRICE} EUR + ${DELIVERY_FEE} EUR delivery`);
@@ -152,7 +162,7 @@ async function main() {
 }
 
 main().catch(async (error) => {
-  console.error('Returns demo seed failed:', error);
+  logError('Returns demo seed failed:', error);
   try {
     await sequelize.close();
   } catch (closeError) {

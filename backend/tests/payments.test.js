@@ -459,3 +459,33 @@ test('paypal book order migration adds provider and unique references once', asy
   assert.equal(columns.store_orders.paypalOrderId, undefined);
   assert.equal(indexes.size, 0);
 });
+
+test('paypal refunded amount migration adds the running refund total once', async () => {
+  const migration = require('../migrations/058-paypal-store-refunded-amount');
+  const tables = new Set(['store_orders']);
+  const columns = { store_orders: { id: {} } };
+  const calls = [];
+  const queryInterface = {
+    showAllTables: async () => [...tables],
+    describeTable: async (table) => columns[table] || {},
+    addColumn: async (table, column, definition) => {
+      calls.push(['add', table, column, definition]);
+      columns[table][column] = definition;
+    },
+    removeColumn: async (table, column) => {
+      calls.push(['remove', table, column]);
+      delete columns[table][column];
+    }
+  };
+  const Sequelize = { DECIMAL: (precision, scale) => ({ type: 'DECIMAL', precision, scale }) };
+
+  await migration.up({ queryInterface, Sequelize });
+  assert.equal(columns.store_orders.refundedAmount.allowNull, false);
+  assert.equal(columns.store_orders.refundedAmount.defaultValue, 0);
+
+  await migration.up({ queryInterface, Sequelize });
+  assert.equal(calls.filter((call) => call[0] === 'add').length, 1, 'the column is added once');
+
+  await migration.down({ queryInterface, Sequelize });
+  assert.equal(columns.store_orders.refundedAmount, undefined);
+});

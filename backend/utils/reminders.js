@@ -1,6 +1,19 @@
 const { Op } = require('sequelize');
 const { ScheduledReminder, User, sequelize } = require('../models');
 const { sendTemplateEmail } = require('./email');
+const { logError } = require('./errorLogging');
+
+/** Backoff exponentiel : 2 min, 4 min, 8 min… plafonné à 1 h. */
+const BASE_DELAY_MS = 2 * 60 * 1000;
+const MAX_DELAY_MS = 60 * 60 * 1000;
+const MAX_ATTEMPTS = Number(process.env.EMAIL_QUEUE_MAX_ATTEMPTS) > 0
+  ? Math.floor(Number(process.env.EMAIL_QUEUE_MAX_ATTEMPTS))
+  : 5;
+
+function delayForAttempt(attempts) {
+  const exponent = Math.max(0, Number(attempts) - 1);
+  return Math.min(BASE_DELAY_MS * 2 ** exponent, MAX_DELAY_MS);
+}
 
 async function processDueReminders({ limit = 100, now = new Date() } = {}) {
   const pending = await ScheduledReminder.findAll({
@@ -11,11 +24,13 @@ async function processDueReminders({ limit = 100, now = new Date() } = {}) {
   });
   let sent = 0;
   let processed = 0;
+  let failed = 0;
 
   for (const { id } of pending) {
     const transaction = await sequelize.transaction();
+    let reminder = null;
     try {
-      const reminder = await ScheduledReminder.findByPk(id, {
+      reminder = await ScheduledReminder.findByPk(id, {
         transaction,
         lock: transaction.LOCK.UPDATE
       });
@@ -57,11 +72,28 @@ async function processDueReminders({ limit = 100, now = new Date() } = {}) {
       await transaction.commit();
     } catch (error) {
       if (!transaction.finished) await transaction.rollback();
-      throw error;
+      // La ligne reste `pending` avec un backoff : l'envoi est repris plus tard,
+      // et on continue avec les autres lignes pour qu'un message en échec ne
+      // bloque pas toute la file. Au-delà du plafond, elle passe `failed` et
+      // n'est plus jamais retentée.
+      failed += 1;
+      if (reminder) {
+        const attempts = Number(reminder.attempts || 0) + 1;
+        if (attempts >= MAX_ATTEMPTS) {
+          await reminder.update({ attempts, status: 'failed' });
+          logError(`E-mail abandonné après ${attempts} tentatives (${reminder.code}, file ${id}) :`, error);
+        } else {
+          const retryAt = new Date(now.getTime() + delayForAttempt(attempts));
+          await reminder.update({ attempts, scheduledAt: retryAt });
+          logError(`Échec de l’envoi de l’e-mail en file (${id}), nouvelle tentative à ${retryAt.toISOString()} :`, error);
+        }
+      } else {
+        logError(`Échec de l’envoi de l’e-mail en file (${id}) :`, error);
+      }
     }
   }
 
-  return { processed, sent };
+  return { processed, sent, failed };
 }
 
-module.exports = { processDueReminders };
+module.exports = { processDueReminders, MAX_ATTEMPTS, delayForAttempt, BASE_DELAY_MS, MAX_DELAY_MS };

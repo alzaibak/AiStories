@@ -75,12 +75,12 @@ async function main() {
     }
     const palette = palettes[index % palettes.length];
     const buffer = await sharp(Buffer.from(coverSvg(index, palette))).jpeg({ quality: 92 }).toBuffer();
-    const image = await processStoryImage(buffer, { kind: 'cover' });
+    const image = await processStoryImage(buffer, { kind: 'cover', entity: 'stories', entityId: story.id });
     const heroBuffer = await sharp(Buffer.from(coverSvg(index + 2, palette)))
       .resize({ width: 1600, height: 900, fit: 'cover' })
       .jpeg({ quality: 90 })
       .toBuffer();
-    const hero = await processStoryImage(heroBuffer, { kind: 'hero' });
+    const hero = await processStoryImage(heroBuffer, { kind: 'hero', entity: 'stories', entityId: story.id });
     await story.update({
       coverImage: image.url,
       coverVariants: image.variants,
