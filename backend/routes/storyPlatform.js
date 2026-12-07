@@ -1865,6 +1865,40 @@ router.get('/stories/:id/reviews', async (req, res, next) => {
   }
 });
 
+/**
+ * Crée un avis une seule fois par lecteur et par contenu.
+ *
+ * La transaction verrouille la ligne existante ; les index uniques
+ * `(storyId, userId)` et `(bookId, userId)` restent le garde-fou de dernier
+ * recours quand aucune ligne n'existe encore (deux inserts simultanés).
+ */
+async function createReviewOnce({ where, values, message }) {
+  try {
+    return await sequelize.transaction(async (transaction) => {
+      const existing = await StoryReview.findOne({
+        where,
+        transaction,
+        lock: transaction.LOCK.UPDATE
+      });
+      if (existing) {
+        const conflict = new Error(message);
+        conflict.status = 409;
+        conflict.code = 'REVIEW_ALREADY_SUBMITTED';
+        throw conflict;
+      }
+      return StoryReview.create(values, { transaction });
+    });
+  } catch (error) {
+    if (error?.name === 'SequelizeUniqueConstraintError') {
+      const conflict = new Error(message);
+      conflict.status = 409;
+      conflict.code = 'REVIEW_ALREADY_SUBMITTED';
+      throw conflict;
+    }
+    throw error;
+  }
+}
+
 router.post(
   '/stories/:id/reviews',
   authenticate,
@@ -1879,26 +1913,17 @@ router.post(
       if (!story) {
         return res.status(404).json({ message: 'Histoire introuvable.' });
       }
-      const review = await sequelize.transaction(async (transaction) => {
-        const existing = await StoryReview.findOne({
-          where: { storyId, userId: req.user.id },
-          transaction,
-          lock: transaction.LOCK.UPDATE
-        });
-        if (existing) {
-          const conflict = new Error('Vous avez déjà publié un avis sur cette histoire.');
-          conflict.status = 409;
-          conflict.code = 'REVIEW_ALREADY_SUBMITTED';
-          throw conflict;
-        }
-        return StoryReview.create({
+      const review = await createReviewOnce({
+        where: { storyId, userId: req.user.id },
+        values: {
           storyId,
           userId: req.user.id,
           title: req.body.title || '',
           body: req.body.body,
           rating: req.body.rating,
           status: 'pending'
-        }, { transaction });
+        },
+        message: 'Vous avez déjà publié un avis sur cette histoire.'
       });
       res.status(201).json(review);
     } catch (error) {
@@ -1929,41 +1954,32 @@ router.get('/books/:id/reviews', async (req, res, next) => {
   }
 });
 
-router.post('/books/:id/reviews', authenticate, async (req, res, next) => {
-  try {
-    const bookId = parseId(req.params.id, 'Livre');
-    const rating = Number(req.body.rating || 5);
-    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
-      return res.status(400).json({ message: 'La note doit être comprise entre 1 et 5.' });
-    }
-    // Même règle atomique que pour les histoires : la vérification et l'écriture
-    // partagent la transaction, sinon 20 requêtes simultanées créent 20 avis.
-    const review = await sequelize.transaction(async (transaction) => {
-      const existing = await StoryReview.findOne({
+router.post(
+  '/books/:id/reviews',
+  authenticate,
+  allowRoles('READER'),
+  validateBody(schemas.reviewSubmissionSchema),
+  async (req, res, next) => {
+    try {
+      const bookId = parseId(req.params.id, 'Livre');
+      const review = await createReviewOnce({
         where: { bookId, userId: req.user.id },
-        transaction,
-        lock: transaction.LOCK.UPDATE
+        values: {
+          bookId,
+          userId: req.user.id,
+          title: req.body.title || '',
+          body: req.body.body,
+          rating: req.body.rating,
+          status: 'pending'
+        },
+        message: 'Vous avez déjà publié un avis sur ce livre.'
       });
-      if (existing) {
-        const conflict = new Error('Vous avez déjà publié un avis sur ce livre.');
-        conflict.status = 409;
-        conflict.code = 'REVIEW_ALREADY_SUBMITTED';
-        throw conflict;
-      }
-      return StoryReview.create({
-        bookId,
-        userId: req.user.id,
-        title: String(req.body.title || '').slice(0, 255),
-        body: String(req.body.body || '').trim(),
-        rating,
-        status: 'pending'
-      }, { transaction });
-    });
-    res.status(201).json(review);
-  } catch (error) {
-    next(error);
+      res.status(201).json(review);
+    } catch (error) {
+      next(error);
+    }
   }
-});
+);
 
 router.post('/story-requests', validateBody(schemas.storyRequestSchema), async (req, res, next) => {
   try {

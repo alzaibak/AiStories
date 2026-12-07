@@ -68,7 +68,7 @@ Legend: [x] done, [~] partial, [ ] todo, [!] blocked (missing credentials).
 
 - [x] Pure payment/order/cart/donation maths and schema tests (11 new).
 - [x] Webhook signature/idempotency tests in `stripe-webhook.test.js` (mocked; no Stripe fixtures or test DB).
-- [x] Tamper/IDOR schema tests ; suite HTTP complète `npm run test:attack` : **37/37** le 7 décembre 2026 (injection `ownerId`/`userId`/`score` sur `/teams` refusée en 422, 20 avis simultanés → un seul avis en base).
+- [x] Tamper/IDOR schema tests ; suite HTTP complète `npm run test:attack` : **38/38** le 7 décembre 2026 (injection `ownerId`/`userId`/`score` sur `/teams` refusée en 422, 20 avis simultanés sur un livre puis sur une histoire → un seul avis, index uniques `(storyId,userId)` et `(bookId,userId)`).
 - [x] Stripe manual checklist written (`docs/stripe-manual-checklist.md`); not executed yet.
 
 ## Phase 7 — Security/report
@@ -83,6 +83,7 @@ Legend: [x] done, [~] partial, [ ] todo, [!] blocked (missing credentials).
 
 - 5 décembre 2026 : `node --test tests/donation-emails.test.js tests/stripe-webhook.test.js tests/paymentsOrdersDonations.test.js` → 30/30.
 - 5 décembre 2026 : `node --test tests/paypal.e2e.test.js tests/paypal-books.e2e.test.js tests/payments.test.js tests/paymentsOrdersDonations.test.js tests/stripe-webhook.test.js tests/grant-entitlement.test.js tests/grant-entitlement-route.test.js` → 69/69 (attribution manuelle incluse).
+- 7 décembre 2026 : `npm test` → **531/531** ; `npm run test:attack` → **38/38** (injection d’équipe, courses d’avis livres/histoires, index uniques).
 - Non exécuté : `stripe listen`, paiements réels, e-mails réels. Voir `docs/stripe-manual-checklist.md`.
 
 ## Assumptions

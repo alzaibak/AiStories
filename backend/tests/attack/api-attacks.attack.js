@@ -484,6 +484,37 @@ test('7.1 20 avis simultanés du même lecteur : un seul effet en base', async (
   assert.equal(stored, 1, `la course a créé ${stored} avis`);
 });
 
+test('7.2 20 avis simultanés sur la même histoire : un seul effet en base', async () => {
+  const collection = await models.Collection.create({
+    title: 'Collection concurrence',
+    slug: `collection-concurrence-${Date.now()}`,
+    description: 'Collection du test de concurrence.'
+  });
+  const story = await models.Story.create({
+    collectionId: collection.id,
+    title: 'Histoire concurrence',
+    slug: `histoire-concurrence-${Date.now()}`,
+    summary: 'Histoire du test de concurrence.',
+    type: 'history',
+    sourceBadge: 'historical_source',
+    status: 'published',
+    isFree: true
+  });
+
+  const attempts = await Promise.all(
+    Array.from({ length: 20 }, (_, index) => api.request('POST', `/stories/${story.id}/reviews`, {
+      token: tokens().b,
+      body: { rating: 5, title: `Avis ${index}`, body: 'Avis concurrent sur l’histoire.' },
+      timeoutMs: 60000
+    }))
+  );
+  const successes = attempts.filter((item) => item.status < 300);
+  assert.equal(successes.length, 1, `succès multiples : ${successes.length} (codes ${attempts.map((i) => i.status).join(',')})`);
+
+  const stored = await models.StoryReview.count({ where: { storyId: story.id, userId: seed.users.b.id } });
+  assert.equal(stored, 1, `la course a créé ${stored} avis`);
+});
+
 // ---------------------------------------------------------------------------
 // 8. Fichiers
 // ---------------------------------------------------------------------------

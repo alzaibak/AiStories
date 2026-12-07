@@ -667,7 +667,14 @@ const StoryReview = sequelize.define('StoryReview', {
   status: { type: DataTypes.ENUM('pending', 'approved', 'rejected', 'hidden', 'reported'), allowNull: false, defaultValue: 'pending' },
   moderationNote: { type: DataTypes.TEXT, allowNull: true },
   isVerifiedBuyer: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false }
-}, { ...timestamps, tableName: 'story_reviews' });
+}, {
+  ...timestamps,
+  tableName: 'story_reviews',
+  indexes: [
+    { name: 'story_reviews_story_user_unique', unique: true, fields: ['storyId', 'userId'] },
+    { name: 'story_reviews_book_user_unique', unique: true, fields: ['bookId', 'userId'] }
+  ]
+});
 
 const StoryRequest = sequelize.define('StoryRequest', {
   id,
