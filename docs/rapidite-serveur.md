@@ -732,6 +732,12 @@ dépôt (`npm test`, donc `--test-force-exit`) :
 | `npm test` (7 décembre 2026, après le correctif du flux par jeton) | 529 | **529** | **0** | **0** | 165 s |
 | `npm test` (7 décembre 2026, avec le test du PDF disparu par jeton) | 530 | **530** | **0** | **0** | 129 s |
 | `npm test` (7 décembre 2026, avec le test de la course à l'envoi) | 531 | **531** | **0** | **0** | 125 s |
+| `npm test` (7 décembre 2026, suite d'attaque intégrée) | 569 | **569** | **0** | **0** | 163 s |
+
+Depuis, `npm test` enchaîne la suite principale et `tests/attack/api-attacks.attack.js`
+dans deux processus successifs (531 + 38 = **569 tests**) ; la suite d'attaque crée sa
+propre base jetable et la supprime. Un ciblage explicite de fichiers
+(`node tests/support/run-tests.js <fichiers>`) n'exécute que les fichiers demandés.
 
 Le flux de téléchargement par jeton suit désormais le même chemin que les autres
 téléchargements : `GET /downloads/:token` relit le jeton sans le consommer, refuse un PDF

@@ -179,7 +179,7 @@ La consigne couvre la suppression d'un compte. Le dépôt n'expose **aucune rout
 
 ### U-12 — Couverture des tests d'attaque (moyenne)
 
-`tests/attack/api-attacks.attack.js` couvre l'essentiel des attaques d'envoi (fichier texte renommé, fichier géant, nom `../evil.png`). La suite n'est pas lancée par `npm test` (`node --test` ne prend que les `*.test.js`, et elle exige MySQL) : elle est désormais exécutable par une commande dédiée, **`npm run test:attack`** dans `backend/`.
+`tests/attack/api-attacks.attack.js` couvre l'essentiel des attaques d'envoi (fichier texte renommé, fichier géant, nom `../evil.png`). Depuis le 7 décembre 2026, `npm test` l'enchaîne après la suite principale (**531 + 38 = 569 tests**, exit 0) : la suite crée sa propre base jetable et la supprime. Elle reste aussi exécutable seule par **`npm run test:attack`** dans `backend/`.
 
 **Comblé le 3 décembre (section 10)** :
 - `10.1` accès croisé à `/media-assets/:id/file` : un lecteur sans droit et un visiteur reçoivent 403, le lecteur avec droit reçoit le PDF.
@@ -195,7 +195,7 @@ Le harnais isole désormais le stockage privé dans un dossier temporaire (plus 
 
 | Fichier | Couverture |
 |---|---|
-| `tests/attack/api-attacks.attack.js` | 37 attaques HTTP (auth, rôles, IDOR, panier/paiement, webhook, envois 8.1–8.3, fichiers privés 10.1–10.4, force brute) — **37/37 le 3 décembre**, via `npm run test:attack` |
+| `tests/attack/api-attacks.attack.js` | 38 attaques HTTP (auth, rôles, IDOR, panier/paiement, webhook, envois 8.1–8.3, fichiers privés 10.1–10.4, force brute, concurrence d'avis) — **38/38 le 7 décembre**, via `npm test` ou `npm run test:attack` |
 | `tests/document-storage.test.js` | Clés `local/`, refus de tout pilote distant, formulaire local, cycle local, faux PDF, dossiers au démarrage — **6/6** |
 | `tests/public-images.test.js` | Formats, métadonnées supprimées, tailles |
 | `tests/media-cleanup.test.js` | Références partagées, non-suppression, mise en file des suppressions en échec |

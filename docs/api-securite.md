@@ -58,7 +58,7 @@ API4/API8 sur le proxy et les limiteurs, E3 API2 sur le verrouillage des comptes
    handler**, `compte (détecté)` quand il résulte de l'inventaire, `rôle` pour les routes staff, `public`
    pour les routes sans authentification.
 
-> Limite : la suite `npm run test:attack` (37 tests) a été exécutée lors des lots précédents et couvre
+> Limite : la suite `npm test` exécute désormais les 38 tests d'attaque (en plus des 531 tests principaux) et couvre
 > plusieurs scénarios de possession ; elle ne remplace pas une revue route par route et ne couvre pas les
 > routes ajoutées depuis. Les cellules « lu » sont les seules vérifiées manuellement.
 

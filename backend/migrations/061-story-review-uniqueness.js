@@ -25,6 +25,10 @@ module.exports = {
         { type: Sequelize.QueryTypes.SELECT }
       );
       if (duplicates.length) {
+        console.warn(
+          `[061] ${duplicates.length} avis en double supprimé(s) pour ${column} ` +
+          '(l’avis le plus ancien est conservé).'
+        );
         await queryInterface.bulkDelete('story_reviews', {
           id: duplicates.map((row) => row.id)
         });
@@ -41,12 +45,24 @@ module.exports = {
   },
 
   async down({ queryInterface }) {
-    for (const suffix of ['story_user', 'book_user']) {
+    for (const [column, suffix] of [['storyId', 'story_user'], ['bookId', 'book_user']]) {
       const name = `story_reviews_${suffix}_unique`;
       const indexes = await queryInterface.showIndex('story_reviews');
-      if (indexes.some((index) => index.name === name)) {
-        await queryInterface.removeIndex('story_reviews', name);
+      if (!indexes.some((index) => index.name === name)) continue;
+      // Si l'index unique sert aussi d'index de clé étrangère (schéma créé par
+      // `sync`), MySQL refuse de le retirer : on installe d'abord un index simple.
+      const covered = indexes.some((index) =>
+        index.name !== name &&
+        Array.isArray(index.fields) &&
+        index.fields[0] &&
+        index.fields[0].attribute === column
+      );
+      if (!covered) {
+        await queryInterface.addIndex('story_reviews', [column], {
+          name: `story_reviews_${column}_fk`
+        });
       }
+      await queryInterface.removeIndex('story_reviews', name);
     }
   }
 };

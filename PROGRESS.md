@@ -83,7 +83,7 @@ Legend: [x] done, [~] partial, [ ] todo, [!] blocked (missing credentials).
 
 - 5 décembre 2026 : `node --test tests/donation-emails.test.js tests/stripe-webhook.test.js tests/paymentsOrdersDonations.test.js` → 30/30.
 - 5 décembre 2026 : `node --test tests/paypal.e2e.test.js tests/paypal-books.e2e.test.js tests/payments.test.js tests/paymentsOrdersDonations.test.js tests/stripe-webhook.test.js tests/grant-entitlement.test.js tests/grant-entitlement-route.test.js` → 69/69 (attribution manuelle incluse).
-- 7 décembre 2026 : `npm test` → **531/531** ; `npm run test:attack` → **38/38** (injection d’équipe, courses d’avis livres/histoires, index uniques).
+- 7 décembre 2026 : `npm test` → **569/569** (531 principaux + 38 attaques, suite d’attaque intégrée) ; `npm run test:attack` seul → **38/38** (injection d’équipe, courses d’avis livres/histoires, index uniques).
 - Non exécuté : `stripe listen`, paiements réels, e-mails réels. Voir `docs/stripe-manual-checklist.md`.
 
 ## Assumptions
