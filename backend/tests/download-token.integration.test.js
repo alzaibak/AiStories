@@ -14,8 +14,9 @@
  * - base MySQL JETABLE et dédiée, nom terminé par `_test`, créée pour ce
  *   fichier puis supprimée à la fin ;
  * - aucune connexion à la base du projet ; le PDF servi est celui livré avec
- *   le dépôt (`assets/sample-ebook.pdf`), aucun stockage distant, aucun e-mail
- *   d'alerte (`SECURITY_ALERT_EMAIL` neutralisé) ;
+ *   le dépôt (`assets/sample-ebook.pdf`) ou un PDF local écrit puis supprimé
+ *   dans un dossier temporaire ; aucun stockage distant, aucun e-mail d'alerte
+ *   (`SECURITY_ALERT_EMAIL` neutralisé) ;
  * - tables vidées avant chaque test : les tests sont indépendants de l'ordre.
  *
  * Sept tables : utilisateurs, livres, droits, jetons, journaux de téléchargement,
@@ -41,6 +42,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const PASSWORD_HASH = 'mot-de-passe-simule-non-verifie';
 const SAMPLE_EBOOK_STORAGE_KEY = 'builtin:sample-ebook-v1';
 const USER_AGENT = 'suite-integration-telechargements/1.0';
+
+/** Simule un PDF qui disparaît juste avant l'envoi (ENOENT de `send`). */
+let simulateTokenDownloadFailure = false;
 
 const TABLES = [
   'audit_logs',
@@ -160,6 +164,20 @@ async function boot() {
 
   const app = express();
   app.use(express.json());
+  // Le PDF existe encore au moment du peek puis disparaît à l'envoi : ce
+  // relais reproduit l'ENOENT de `send`, chemin absolu inclus.
+  app.use((req, res, next) => {
+    if (simulateTokenDownloadFailure && req.path.startsWith('/api/v1/downloads/')) {
+      res.download = (target, filename, callback) => {
+        void filename;
+        callback(Object.assign(
+          new Error(`ENOENT: no such file or directory, stat '${target}'`),
+          { code: 'ENOENT', status: 404 }
+        ));
+      };
+    }
+    next();
+  });
   app.use('/api/v1', storyPlatformRouter);
   app.use('/api/v1', paymentsRouter);
   app.use('/api/v1', (req, res) => res.status(404).json({ message: 'Route API introuvable.' }));
@@ -674,4 +692,34 @@ test('un PDF disparu est refusé avant l’émission puis avant la consommation,
   assert.deepEqual(refused.data, { message: 'Fichier ebook introuvable.' });
   assert.equal(await env.models.DownloadToken.count(), 1);
   assert.equal((await env.models.Entitlement.findByPk(entitlement.id)).downloadCount, 0);
+});
+
+test('un PDF qui disparaît à l’envoi par jeton rend le quota et ne laisse aucun journal', async () => {
+  const env = await ready;
+  await env.truncate();
+
+  const reader = await env.createReader({ email: 'course-envoi-jeton@exemple.test' });
+  const token = env.tokenFor(reader);
+  const book = await env.createEbook({ slug: 'livre-course-envoi' });
+  const entitlement = await env.createEntitlement(reader.id, book.id, { downloadCount: 0, downloadLimit: 2 });
+
+  const issued = await env.request('POST', '/books/livre-course-envoi/download-token', { token });
+  assert.equal(issued.status, 201, JSON.stringify(issued.data));
+  const downloadToken = issued.data.url.slice(issued.data.url.lastIndexOf('/') + 1);
+
+  simulateTokenDownloadFailure = true;
+  let gone;
+  try {
+    gone = await env.request('GET', `/downloads/${downloadToken}`);
+  } finally {
+    simulateTokenDownloadFailure = false;
+  }
+
+  assert.equal(gone.status, 404);
+  assert.deepEqual(gone.data, { message: 'Fichier introuvable.' });
+  // Le jeton a bien été consommé, mais ni le débit ni le journal ne subsistent.
+  assert.ok((await env.models.DownloadToken.findOne()).usedAt instanceof Date);
+  assert.equal((await env.models.Entitlement.findByPk(entitlement.id)).downloadCount, 0);
+  assert.equal(await env.models.DownloadLog.count(), 0);
+  assert.equal(await env.models.SecurityEvent.count(), 0);
 });
