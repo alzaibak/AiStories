@@ -1275,14 +1275,8 @@ function downloadLimitReached(res) {
   });
 }
 
-/**
- * Envoie un PDF du stockage local.
- *
- * Un fichier disparu entre la vérification et l'envoi (course avec un
- * balayage, disque démonté) ne doit ni remonter en 500, ni renvoyer le
- * message `ENOENT` avec le chemin absolu de l'API : la réponse est un 404
- * neutre, et le quota de l'essai est rendu par le handler `close`.
- */
+const MISSING_FILE_CODES = new Set(['ENOENT', 'ENOTDIR', 'ENAMETOOLONG']);
+
 /**
  * Un PDF annoncé sur la fiche mais absent du disque ne doit jamais produire un
  * jeton ni un 404 de la couche système : on vérifie avant de consommer un
@@ -1294,10 +1288,18 @@ function localBookFileMissing(key) {
   return false;
 }
 
+/**
+ * Envoie un PDF du stockage local.
+ *
+ * Un fichier disparu entre la vérification et l'envoi (course avec un
+ * balayage, disque démonté) ne doit ni remonter en 500, ni renvoyer le
+ * message système avec le chemin absolu de l'API : la réponse est un 404
+ * neutre, et l'essai consommé est rendu par `releaseAttempt`.
+ */
 function sendLocalPdf(res, next, absolutePath, fileName, releaseAttempt) {
   res.download(absolutePath, fileName, async (error) => {
     if (!error) return;
-    if (error.code === 'ENOENT' && !res.headersSent) {
+    if (MISSING_FILE_CODES.has(error.code) && !res.headersSent) {
       // Aucun octet n'est parti : l'essai consommé est rendu avant la réponse,
       // sans exposer le chemin absolu ni le message de la couche système.
       try {
@@ -1410,18 +1412,23 @@ router.post('/books/:slug/download-token', authenticate, async (req, res, next) 
   }
 });
 
+async function refuseDownloadToken(req, res) {
+  await logSecurityEvent(req, {
+    type: 'download_token_invalid',
+    severity: 'high',
+    reason: 'Download token was expired, already used, or belonged to another account.'
+  });
+  return res.status(403).json({ message: 'Ce lien de téléchargement est invalide ou expiré.', code: 'DOWNLOAD_TOKEN_INVALID' });
+}
+
 router.get('/downloads/:token', async (req, res, next) => {
   try {
     // Lecture sans consommation : un PDF disparu doit être refusé avant que le
     // droit ne soit débité et que le jeton à usage unique ne soit brûlé.
     const pending = await peekDownloadToken(req.params.token);
     if (!pending) {
-      await logSecurityEvent(req, {
-        type: 'download_token_invalid',
-        severity: 'high',
-        reason: 'Download token was expired, already used, or belonged to another account.'
-      });
-      return res.status(403).json({ message: 'Ce lien de téléchargement est invalide ou expiré.', code: 'DOWNLOAD_TOKEN_INVALID' });
+      await refuseDownloadToken(req, res);
+      return;
     }
     if (pending.exhausted) {
       return res.status(409).json({ message: 'Ce PDF a déjà été téléchargé. Vous pouvez le retrouver dans votre profil.', code: 'DOWNLOAD_LIMIT_REACHED' });
@@ -1436,26 +1443,25 @@ router.get('/downloads/:token', async (req, res, next) => {
     // appel retombe sur le refus normal, sans double débit.
     const consumed = await consumeDownloadToken(req.params.token);
     if (!consumed) {
-      await logSecurityEvent(req, {
-        type: 'download_token_invalid',
-        severity: 'high',
-        reason: 'Download token was expired, already used, or belonged to another account.'
-      });
-      return res.status(403).json({ message: 'Ce lien de téléchargement est invalide ou expiré.', code: 'DOWNLOAD_TOKEN_INVALID' });
+      await refuseDownloadToken(req, res);
+      return;
     }
     if (consumed.exhausted) {
       return res.status(409).json({ message: 'Ce PDF a déjà été téléchargé. Vous pouvez le retrouver dans votre profil.', code: 'DOWNLOAD_LIMIT_REACHED' });
     }
-    await DownloadLog.create({
+    const downloadLog = await DownloadLog.create({
       userId: consumed.userId,
       bookId: book.id,
       entitlementId: consumed.entitlement.id,
       ip: String(req.ip || '').slice(0, 64),
       userAgent: String(req.get('user-agent') || '').slice(0, 512)
     });
-    // Un fichier disparu entre la vérification et l'envoi rend l'essai au lieu
-    // de remonter `ENOENT` avec le chemin absolu de l'API.
-    const releaseAttempt = () => releaseDownload(consumed.entitlement.id);
+    // Un fichier disparu entre la vérification et l'envoi ne laisse ni journal
+    // de téléchargement, ni essai débité, ni chemin serveur dans la réponse.
+    const releaseAttempt = () => Promise.allSettled([
+      DownloadLog.destroy({ where: { id: downloadLog.id } }),
+      releaseDownload(consumed.entitlement.id)
+    ]);
     if (file.key === SAMPLE_EBOOK_STORAGE_KEY) {
       return sendLocalPdf(res, next, SAMPLE_EBOOK_PATH, `${book.slug}-${file.language}.pdf`, releaseAttempt);
     }

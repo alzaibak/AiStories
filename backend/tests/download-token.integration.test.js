@@ -26,7 +26,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
 const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
 const express = require('express');
 
 const fetch = require('./support/localFetch');
@@ -99,6 +102,8 @@ async function boot() {
   }
 
   const databaseName = `aistories_downloads_${Date.now()}_${process.pid}_test`;
+  // Stockage local hors du projet : les PDF de test sont écrits puis supprimés.
+  const storageDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'aistories-downloads-'));
   const admin = await mysql.createConnection(connectionOptions());
   try {
     await admin.query(
@@ -114,6 +119,8 @@ async function boot() {
   process.env.MYSQL_TEST_GUARD = '1';
   process.env.JWT_SECRET_KEY = JWT_SECRET;
   process.env.CLIENT_APP_URL = 'http://localhost:8080';
+  process.env.STORAGE_DRIVER = 'local';
+  process.env.STORAGE_LOCAL_DIRECTORY = storageDirectory;
   // Les refus journalisent un événement de sécurité « high » : sans adresse
   // d'alerte, utils/securityEvents.js se contente d'un avertissement console et
   // n'envoie aucun e-mail.
@@ -255,6 +262,16 @@ async function boot() {
     });
   }
 
+  /** E-book dont le PDF local peut être supprimé par le test. */
+  async function createLocalEbook(slug) {
+    const key = `local/books/${slug}.pdf`;
+    const absolute = path.join(storageDirectory, key.slice('local/'.length));
+    fs.mkdirSync(path.dirname(absolute), { recursive: true });
+    fs.writeFileSync(absolute, '%PDF-1.4\n% fichier de test\n%%EOF\n', 'latin1');
+    const book = await createEbook({ slug, fileStorageKey: key, bookFiles: null });
+    return { book, key, absolute };
+  }
+
   async function close() {
     await closeServer(server);
     await sequelize.close();
@@ -264,6 +281,7 @@ async function boot() {
     } finally {
       await cleanup.end();
     }
+    fs.rmSync(storageDirectory, { recursive: true, force: true });
   }
 
   return {
@@ -274,8 +292,10 @@ async function boot() {
     createAdmin: (overrides) => createUser('ADMIN', overrides),
     tokenFor: (user) => createSessionToken(user),
     createEbook,
+    createLocalEbook,
     createEntitlement,
     close,
+    storageDirectory,
     databaseName
   };
 }
@@ -618,4 +638,40 @@ test('un quota épuisé entre l’émission et l’usage bloque le lien, puis le
   assert.equal(logs.length, 1);
   assert.equal(logs[0].entitlementId, entitlement.id);
   assert.equal(logs[0].userId, reader.id);
+});
+
+test('un PDF disparu est refusé avant l’émission puis avant la consommation, sans brûler le jeton', async () => {
+  const env = await ready;
+  await env.truncate();
+
+  const reader = await env.createReader({ email: 'fichier-perdu-jeton@exemple.test' });
+  const token = env.tokenFor(reader);
+  const { book, absolute } = await env.createLocalEbook('livre-fichier-perdu');
+  const entitlement = await env.createEntitlement(reader.id, book.id, { downloadCount: 0, downloadLimit: 2 });
+
+  // Le fichier existe encore : un jeton est émis, sans consommer le droit.
+  const issued = await env.request('POST', '/books/livre-fichier-perdu/download-token', { token });
+  assert.equal(issued.status, 201, JSON.stringify(issued.data));
+  const downloadToken = issued.data.url.slice(issued.data.url.lastIndexOf('/') + 1);
+
+  // Le PDF disparaît entre l'émission et l'usage.
+  fs.unlinkSync(absolute);
+  const gone = await env.request('GET', `/downloads/${downloadToken}`);
+  assert.equal(gone.status, 404);
+  assert.deepEqual(gone.data, { message: 'Fichier ebook introuvable.' });
+  assert.ok(!gone.text.includes(env.storageDirectory), 'le chemin absolu ne doit pas fuiter');
+
+  // Refus avant consommation : jeton intact, quota intact, aucun journal.
+  const stored = await env.models.DownloadToken.findOne();
+  assert.equal(stored.usedAt, null);
+  assert.equal((await env.models.Entitlement.findByPk(entitlement.id)).downloadCount, 0);
+  assert.equal(await env.models.DownloadLog.count(), 0);
+  assert.equal(await env.models.SecurityEvent.count(), 0);
+
+  // Une nouvelle émission est refusée avant de créer le moindre jeton.
+  const refused = await env.request('POST', '/books/livre-fichier-perdu/download-token', { token });
+  assert.equal(refused.status, 404);
+  assert.deepEqual(refused.data, { message: 'Fichier ebook introuvable.' });
+  assert.equal(await env.models.DownloadToken.count(), 1);
+  assert.equal((await env.models.Entitlement.findByPk(entitlement.id)).downloadCount, 0);
 });

@@ -730,13 +730,16 @@ dépôt (`npm test`, donc `--test-force-exit`) :
 |---|---:|---:|---:|---:|---:|
 | `npm test` (7 décembre 2026) | 529 | **529** | **0** | **0** | 221 s |
 | `npm test` (7 décembre 2026, après le correctif du flux par jeton) | 529 | **529** | **0** | **0** | 165 s |
+| `npm test` (7 décembre 2026, avec le test du PDF disparu par jeton) | 530 | **530** | **0** | **0** | 129 s |
 
 Le flux de téléchargement par jeton suit désormais le même chemin que les autres
 téléchargements : `GET /downloads/:token` relit le jeton sans le consommer, refuse un PDF
 absent du disque en 404 `Fichier ebook introuvable.` avant tout débit, puis sert le fichier
 via `sendLocalPdf` ; un `ENOENT` survenu entre la vérification et l'envoi rend l'essai au
-lieu de remonter le chemin absolu de l'API. `download-token`, `download-quota` et
-`download-quota-routes` repassent à **12/12**.
+lieu de remonter le chemin absolu de l'API : le journal de téléchargement est alors
+supprimé et l'essai rendu. Un test d'intégration couvre les deux refus (émission puis
+consommation) et vérifie que le jeton, le quota et le journal restent intacts.
+`download-token`, `download-quota` et `download-quota-routes` repassent à **13/13**.
 
 Aucun test `cancelled`, `skipped` ou `todo` : aucune suite n'est neutralisée, et le
 verdict ne dépend ni du chargement de la base ni du pool (mêmes résultats à 5 et à 10
