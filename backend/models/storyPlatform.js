@@ -531,6 +531,26 @@ const StoreOrderItem = sequelize.define('StoreOrderItem', {
   pricePaidAfterDiscount: { type: DataTypes.DECIMAL(10, 2), allowNull: true }
 }, { ...timestamps, tableName: 'store_order_items' });
 
+const OrderInvoice = sequelize.define('OrderInvoice', {
+  id,
+  orderId: {
+    type: DataTypes.INTEGER,
+    allowNull: false,
+    unique: true,
+    references: { model: 'store_orders', key: 'id' },
+    onDelete: 'CASCADE'
+  },
+  // Numéro définitif attribué après l'insertion (identifiant auto-increment) :
+  // la valeur provisoire `TMP-<uuid>` est unique et réparée à la première lecture.
+  number: { type: DataTypes.STRING(64), allowNull: true, unique: true },
+  issuedAt: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
+  currency: { type: DataTypes.STRING(3), allowNull: false, defaultValue: 'EUR' },
+  total: { type: DataTypes.DECIMAL(10, 2), allowNull: false },
+  // Instantané figé de la commande : une facture émise ne change plus, même si
+  // le prix du livre ou l'adresse du compte sont modifiés ensuite.
+  snapshot: { type: DataTypes.JSON, allowNull: false, defaultValue: {} }
+}, { ...timestamps, tableName: 'order_invoices' });
+
 const Plan = sequelize.define('Plan', {
   id,
   name: { type: DataTypes.STRING(120), allowNull: false },
@@ -858,6 +878,17 @@ const ScheduledReminder = sequelize.define('ScheduledReminder', {
   metadata: { type: DataTypes.JSON, allowNull: false, defaultValue: {} }
 }, { ...timestamps, tableName: 'scheduled_reminders', indexes: [{ fields: ['status', 'scheduledAt'] }] });
 
+const EmailDelivery = sequelize.define('EmailDelivery', {
+  id,
+  userId: { type: DataTypes.INTEGER, allowNull: true, references: { model: 'users', key: 'id' }, onDelete: 'SET NULL' },
+  recipient: { type: DataTypes.STRING(255), allowNull: false },
+  templateCode: { type: DataTypes.STRING(120), allowNull: true },
+  purpose: { type: DataTypes.STRING(120), allowNull: true },
+  status: { type: DataTypes.ENUM('sent', 'failed'), allowNull: false, defaultValue: 'sent' },
+  providerMessageId: { type: DataTypes.STRING(255), allowNull: true },
+  errorCode: { type: DataTypes.STRING(500), allowNull: true }
+}, { ...timestamps, tableName: 'email_deliveries', indexes: [{ fields: ['createdAt'] }, { fields: ['status', 'createdAt'] }] });
+
 const PolicyPage = sequelize.define('PolicyPage', {
   id,
   code: { type: DataTypes.STRING(80), allowNull: false, unique: true },
@@ -987,13 +1018,13 @@ const StorageDeletionJob = sequelize.define('StorageDeletionJob', {
 
 const models = {
   Collection, Story, StoryPart, StoryPartBlock, StoryVideo, Quiz, Question, QuizOption, QuizAttempt, ReadingProgress,
-  Book, SlugRedirect, AdminPasswordReset, MediaAsset, StyleGuide, StoreCart, StoreCartItem, StoreOrder, StoreOrderItem,
+  Book, SlugRedirect, AdminPasswordReset, MediaAsset, StyleGuide, StoreCart, StoreCartItem, StoreOrder, StoreOrderItem, OrderInvoice,
   Plan, Subscription, Entitlement, ProcessedWebhookEvent, ReviewerNote,   BadgeType,
   BadgeAward,
   Notification: require('./badges').Notification,
   BadgeSettings: require('./badges').BadgeSettings, Certificate, StoryReview, StoryRequest,
   CommunityEvent, EventEntry, Team, TeamMember, DonationCampaign, Donation, RecurringDonation, PromoCode, PromoCodeRedemption,
-  EmailTemplate, ScheduledReminder, PolicyPage,
+  EmailTemplate, ScheduledReminder, EmailDelivery, PolicyPage,
   StoreOrderEvent, StripeEvent, PaypalEvent, DownloadToken, DownloadLog, SecurityEvent,
   DonationTier, CampaignItem, DistributionPlace, CampaignUpdate, StorageDeletionJob
 };
@@ -1058,6 +1089,8 @@ StoreOrder.hasMany(StoreOrderItem, { foreignKey: 'orderId', as: 'items' });
 StoreOrderItem.belongsTo(StoreOrder, { foreignKey: 'orderId', as: 'order' });
 Book.hasMany(StoreOrderItem, { foreignKey: 'bookId', as: 'orderItems' });
 StoreOrderItem.belongsTo(Book, { foreignKey: 'bookId', as: 'book' });
+StoreOrder.hasOne(OrderInvoice, { foreignKey: 'orderId', as: 'invoice' });
+OrderInvoice.belongsTo(StoreOrder, { foreignKey: 'orderId', as: 'order' });
 StoreOrderItem.hasOne(Entitlement, { foreignKey: 'orderItemId', as: 'entitlement' });
 Entitlement.belongsTo(StoreOrderItem, { foreignKey: 'orderItemId', as: 'orderItem' });
 Plan.hasMany(Subscription, { foreignKey: 'planId', as: 'subscriptions' });

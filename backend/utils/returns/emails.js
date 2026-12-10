@@ -3,6 +3,20 @@ const { User, ReturnItem } = require('../../models');
 const policy = require('./policy');
 const { toMinor } = require('./refundCalculator');
 const { formatMoney, formatDate, returnActionUrl, tokenFor } = require('./format');
+const { createNotification } = require('../notifications');
+
+const RETURN_NOTIFICATION_TITLES = {
+  return_requested: { fr: 'Demande de retour reçue', en: 'Return request received', ar: 'تم استلام طلب الإرجاع' },
+  return_approved: { fr: 'Retour approuvé', en: 'Return approved', ar: 'تمت الموافقة على الإرجاع' },
+  return_rejected: { fr: 'Retour refusé', en: 'Return declined', ar: 'تم رفض الإرجاع' },
+  return_ship_reminder: { fr: 'Rappel : expédiez votre retour', en: 'Reminder: ship your return', ar: 'تذكير: أرسل إرجاعك' },
+  return_received: { fr: 'Retour reçu', en: 'Return received', ar: 'تم استلام الإرجاع' },
+  return_inspection_accepted: { fr: 'Retour accepté après inspection', en: 'Return accepted after inspection', ar: 'تم قبول الإرجاع بعد الفحص' },
+  return_inspection_partial: { fr: 'Remboursement partiel proposé', en: 'Partial refund offered', ar: 'تم اقتراح استرداد جزئي' },
+  return_inspection_rejected: { fr: 'Retour non accepté après inspection', en: 'Return not accepted after inspection', ar: 'لم يتم قبول الإرجاع بعد الفحص' },
+  return_refunded: { fr: 'Remboursement envoyé', en: 'Refund sent', ar: 'تم إرسال الاسترداد' },
+  return_expired: { fr: 'Délai de retour dépassé', en: 'Return window expired', ar: 'انتهت مهلة الإرجاع' }
+};
 
 function breakdownText(items, request, language) {
   const lines = items.map((item) => {
@@ -62,7 +76,18 @@ async function notifyReturn({ code, request, settings = null, language = 'ar', e
         subject: message.subject,
         html: message.html,
         text: message.text,
-        purpose: `return:${code}`
+        purpose: `return:${code}`,
+        userId: user.id,
+        templateCode: code
+      });
+      await createNotification({
+        userId: user.id,
+        type: code,
+        title: RETURN_NOTIFICATION_TITLES[code]?.[locale] || code,
+        body: request.rmaNumber || null,
+        link: returnActionUrl(request.id, locale).replace(/^https?:\/\/[^/]+/, ''),
+        groupKey: `return:${request.id}`,
+        user
       });
       return true;
     }
@@ -73,9 +98,21 @@ async function notifyReturn({ code, request, settings = null, language = 'ar', e
     to: user.email,
     language: locale,
     variables,
-    purpose: `return:${code}`
+    purpose: `return:${code}`,
+    userId: user.id
   });
   if (!sent) console.warn(`Modèle d’e-mail de retour introuvable ou inactif : ${code}.`);
+  if (sent) {
+    await createNotification({
+      userId: user.id,
+      type: code,
+      title: RETURN_NOTIFICATION_TITLES[code]?.[locale] || code,
+      body: request.rmaNumber || null,
+      link: returnActionUrl(request.id, locale).replace(/^https?:\/\/[^/]+/, ''),
+      groupKey: `return:${request.id}`,
+      user
+    });
+  }
   return sent;
 }
 

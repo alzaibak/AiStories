@@ -3,12 +3,12 @@
  * can unlock a badge. Never trusts the client, never awards twice.
  */
 const { Op } = require('sequelize');
+const { createNotification } = require('../notifications');
 const {
   User,
   BadgeType,
   BadgeAward,
   BadgeSettings,
-  Notification,
   ReadingProgress,
   Story,
   StoryPart,
@@ -261,17 +261,15 @@ async function userBadgePayload(userId, { language = 'ar', isAdmin = false } = {
 async function notifyAward(user, badge, award, language) {
   const name = localized(badge, 'name', language);
   const body = localized(badge, 'howToEarn', language);
-  try {
-    return await Notification.create({
-      userId: user.id,
-      type: 'badge_awarded',
-      title: name,
-      body,
-      data: { badgeId: badge.id, badgeCode: badge.code, awardId: award.id }
-    });
-  } catch (error) {
-    return null;
-  }
+  return createNotification({
+    userId: user.id,
+    type: 'badge_awarded',
+    title: name,
+    body,
+    link: `/${language}/account?tab=badges`,
+    groupKey: 'badges',
+    user
+  });
 }
 
 /**
@@ -372,17 +370,18 @@ async function revokeAward({ userId, badgeId, adminId, reason }) {
     throw error;
   }
   await award.destroy();
-  try {
-    await Notification.create({
-      userId,
-      type: 'badge_revoked',
-      title: 'Badge retiré',
-      body: reason || null,
-      data: { badgeId, revokedBy: adminId || null }
-    });
-  } catch (error) {
-    // Notification is best effort.
-  }
+  const owner = await User.findByPk(userId, { attributes: ['id', 'language', 'emailPreferences'] });
+  const language = normalizeLanguage(owner?.language);
+  const titles = { fr: 'Badge retiré', en: 'Badge removed', ar: 'تم سحب الشارة' };
+  await createNotification({
+    userId,
+    type: 'badge_revoked',
+    title: titles[language],
+    body: reason || null,
+    link: `/${language}/account?tab=badges`,
+    groupKey: 'badges',
+    user: owner
+  });
   return { removed: true };
 }
 

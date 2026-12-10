@@ -51,26 +51,58 @@ async function alertAdmins(event) {
     return;
   }
   try {
-    const { sendTemplateEmail } = require('./email');
+    const { sendTemplateEmail, deliverEmail } = require('./email');
+    const { composeEmail, textToEmailHtml } = require('./emailLayout');
     const admins = await User.findAll({
       where: { role: ['ADMIN', 'SUPER_ADMIN'] },
       attributes: ['email', 'language'],
       limit: 20
     });
     const recipients = [...new Set([configured, ...admins.map((admin) => admin.email)])];
-    await Promise.all(recipients.map((email) => sendTemplateEmail({
-      templateCode: 'security_alert',
-      to: email,
-      language: 'fr',
-      variables: {
-        type: event.type,
-        severity: event.severity,
-        reason: event.reason,
-        route: `${event.method} ${event.route}`,
-        date: event.createdAt.toISOString()
-      },
-      purpose: 'security alert'
-    }).catch(() => false)));
+    const variables = {
+      type: event.type,
+      severity: event.severity,
+      reason: event.reason,
+      route: `${event.method} ${event.route}`,
+      date: event.createdAt.toISOString()
+    };
+    const adminOrigin = (process.env.ADMIN_URL || '').split(',')[0].trim().replace(/\/$/, '');
+    const actionUrl = adminOrigin ? `${adminOrigin}/fr/admin/system/security` : null;
+    await Promise.all(recipients.map(async (email) => {
+      const sent = await sendTemplateEmail({
+        templateCode: 'security_alert',
+        to: email,
+        language: 'fr',
+        variables: { ...variables, ...(actionUrl ? { actionUrl } : {}) },
+        purpose: 'security alert'
+      }).catch(() => false);
+      if (sent) return true;
+      // The template may be missing or disabled: an alert must still go out.
+      const bodyText = [
+        `Événement : ${variables.type}`,
+        `Gravité : ${variables.severity}`,
+        `Route : ${variables.route}`,
+        `Date : ${variables.date}`,
+        `Motif : ${variables.reason}`,
+        '',
+        'Aucune action automatique n’a été prise.'
+      ].join('\n');
+      const message = composeEmail({
+        language: 'fr',
+        preheader: variables.type,
+        title: 'Alerte de sécurité',
+        bodyHtml: textToEmailHtml(bodyText, 'fr'),
+        ...(actionUrl ? { actionUrl, actionLabel: 'Ouvrir le journal de sécurité' } : {})
+      });
+      return deliverEmail({
+        to: email,
+        purpose: 'security alert (fallback)',
+        templateCode: 'security_alert',
+        subject: `[${variables.severity}] Alerte de sécurité — ${variables.type}`,
+        html: message.html,
+        text: message.text
+      }).catch(() => false);
+    }));
   } catch (error) {
     console.error('Security alert email could not be sent:', error.message);
   }

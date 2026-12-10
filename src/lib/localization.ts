@@ -11,6 +11,9 @@ export function isSiteLanguage(value: unknown): value is SiteLanguage {
 }
 
 const english: Record<string, string> = {
+  'تحميل الفاتورة': 'Download invoice',
+  'جارٍ تجهيز الفاتورة…': 'Preparing invoice…',
+  'تعذر تنزيل الفاتورة.': 'Could not download the invoice.',
   'ما يجب فعله الآن': 'Do this now',
   'كل عنصر يفتح القائمة المعنية.': 'Each item opens the matching list.',
   'لا يوجد عمل عاجل. تابع من القوائم أدناه.': 'Nothing urgent. Continue from the lists below.',
@@ -901,6 +904,9 @@ const english: Record<string, string> = {
 };
 
 const french: Record<string, string> = {
+  'تحميل الفاتورة': 'Télécharger la facture',
+  'جارٍ تجهيز الفاتورة…': 'Préparation de la facture…',
+  'تعذر تنزيل الفاتورة.': 'Impossible de télécharger la facture.',
   'ما يجب فعله الآن': 'À faire maintenant',
   'كل عنصر يفتح القائمة المعنية.': 'Chaque élément ouvre la liste correspondante.',
   'لا يوجد عمل عاجل. تابع من القوائم أدناه.': 'Rien d’urgent. Poursuivez avec les listes ci-dessous.',

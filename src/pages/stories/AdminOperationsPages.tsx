@@ -763,10 +763,12 @@ export function AdminPromoCodesPage() {
 }
 
 type EmailTemplate = { id: number; code: string; isActive: boolean; translations: Partial<Record<Language, { subject?: string; body?: string }>> };
+type EmailDelivery = { id: number; recipient: string; templateCode: string | null; status: string; error: string | null; createdAt: string };
 export function AdminEmailTemplatesPage() {
   const language = useAdminLanguage();
   const { user } = useStoryAuth();
   const [templates, setTemplates] = useState<EmailTemplate[]>([]);
+  const [deliveries, setDeliveries] = useState<EmailDelivery[]>([]);
   const [code, setCode] = useState('');
   const [translations, setTranslations] = useState(blankMailText());
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -778,9 +780,13 @@ export function AdminEmailTemplatesPage() {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const result = await api.get<PageResponse<EmailTemplate>>(`/admin/system/email-templates?page=${page}&limit=20`);
+    const [result, log] = await Promise.all([
+      api.get<PageResponse<EmailTemplate>>(`/admin/system/email-templates?page=${page}&limit=20`),
+      api.get<{ items: EmailDelivery[] }>('/admin/system/email-deliveries?limit=20')
+    ]);
     setTemplates(result.items);
     setTotal(result.total);
+    setDeliveries(log.items);
   }, [page]);
   useEffect(() => { load().catch((caught) => setError(caught instanceof Error ? caught.message : t('تعذر تحميل النماذج.', language))); }, [load, language]);
 
@@ -872,6 +878,19 @@ export function AdminEmailTemplatesPage() {
     {notice && <p role="status" className="rounded-xl bg-emerald-50 p-4 text-emerald-900">{notice}</p>}
     <div className="space-y-3">{templates.map((template) => <article key={template.id} className={`${cardClass} flex flex-wrap items-center justify-between gap-3`}><div><h2 className="font-bold">{template.code}</h2><p className="text-sm text-slate-500">{template.translations?.[language]?.subject || template.translations?.ar?.subject}</p><p className="text-xs text-slate-500">{t(template.isActive ? 'نشط' : 'متوقف', language)}</p></div><div className="flex gap-2"><button disabled={busy} onClick={() => editTemplate(template)} className="rounded-lg border px-4 py-2 text-sm font-bold">{t('تعديل', language)}</button><button disabled={busy} onClick={() => void toggleTemplate(template)} className="rounded-lg border px-4 py-2 text-sm font-bold">{t(template.isActive ? 'إيقاف' : 'تفعيل', language)}</button><button disabled={busy} onClick={() => void testSend(template)} className="rounded-lg border px-4 py-2 text-sm font-bold">{t('إرسال رسالة اختبار', language)}</button></div></article>)}</div>
     <Pager page={page} total={total} onPage={setPage} language={language} />
+    <section className={`${cardClass} overflow-x-auto`}>
+      <h2 className="mb-3 text-lg font-bold">{t('سجل آخر الرسائل', language)}</h2>
+      {deliveries.length === 0 ? <p className="text-sm text-slate-500">{t('لا توجد رسائل بعد.', language)}</p> : <table className="w-full min-w-[640px] text-start text-sm">
+        <thead><tr className="border-b text-xs uppercase text-slate-500"><th className="p-2 text-start">{t('المستلم', language)}</th><th className="p-2 text-start">{t('النموذج', language)}</th><th className="p-2 text-start">{t('الحالة', language)}</th><th className="p-2 text-start">{t('التاريخ', language)}</th><th className="p-2 text-start">{t('الخطأ', language)}</th></tr></thead>
+        <tbody>{deliveries.map((delivery) => <tr key={delivery.id} className="border-b last:border-0">
+          <td className="p-2" dir="ltr">{delivery.recipient}</td>
+          <td className="p-2" dir="ltr">{delivery.templateCode || '—'}</td>
+          <td className="p-2"><span className={`rounded-full px-2 py-1 text-xs font-bold ${delivery.status === 'sent' ? 'bg-emerald-50 text-emerald-900' : 'bg-red-50 text-red-800'}`}>{delivery.status === 'sent' ? t('أُرسلت', language) : t('فشلت', language)}</span></td>
+          <td className="p-2" dir="ltr">{new Date(delivery.createdAt).toLocaleString(language)}</td>
+          <td className="max-w-[240px] truncate p-2 text-xs text-slate-500" title={delivery.error || ''}>{delivery.error || '—'}</td>
+        </tr>)}</tbody>
+      </table>}
+    </section>
   </AdminPage>;
 }
 

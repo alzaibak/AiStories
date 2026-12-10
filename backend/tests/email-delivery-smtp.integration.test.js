@@ -19,6 +19,7 @@ const assert = require('node:assert/strict');
 const net = require('node:net');
 const crypto = require('node:crypto');
 const mysql = require('mysql2/promise');
+const { PDFDocument } = require('pdf-lib');
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
 
@@ -151,35 +152,58 @@ function decodePart(headers, body) {
   return body;
 }
 
-function parseMail(raw) {
-  const split = raw.indexOf('\r\n\r\n');
-  const head = split === -1 ? raw : raw.slice(0, split);
-  const body = split === -1 ? '' : raw.slice(split + 4);
-  const headers = parseHeaders(head);
+function decodePartBuffer(headers, body) {
+  const encoding = String(headers['content-transfer-encoding'] || '').toLowerCase();
+  if (encoding === 'base64') return Buffer.from(body.replace(/\s+/g, ''), 'base64');
+  if (encoding === 'quoted-printable') return Buffer.from(decodeQuotedPrintable(body), 'utf8');
+  return Buffer.from(body, 'latin1');
+}
+
+// Les pièces jointes imposent un multipart/mixed qui contient lui-même le
+// multipart/alternative : le parseur descend récursivement au lieu de ne lire
+// que le premier niveau.
+function collectPart(headers, body, result) {
   const contentType = String(headers['content-type'] || '');
-  const result = {
-    to: decodeEncodedWords(headers.to),
-    from: decodeEncodedWords(headers.from),
-    subject: decodeEncodedWords(headers.subject),
-    text: '',
-    html: ''
-  };
   const boundary = /boundary="?([^";]+)"?/i.exec(contentType);
-  if (boundary) {
+  if (/multipart\//i.test(contentType) && boundary) {
     for (const chunk of body.split(`--${boundary[1]}`)) {
       const cut = chunk.indexOf('\r\n\r\n');
       if (cut === -1) continue;
       const partHeaders = parseHeaders(chunk.slice(0, cut));
       const partBody = chunk.slice(cut + 4).replace(/\r\n$/, '');
-      const type = String(partHeaders['content-type'] || '');
-      if (/text\/plain/i.test(type)) result.text = decodePart(partHeaders, partBody);
-      else if (/text\/html/i.test(type)) result.html = decodePart(partHeaders, partBody);
+      collectPart(partHeaders, partBody, result);
     }
+    return;
+  }
+  const disposition = String(headers['content-disposition'] || '');
+  const filename = /filename="?([^";]+)"?/i.exec(disposition)?.[1];
+  if (/text\/plain/i.test(contentType)) {
+    result.text = decodePart(headers, body);
   } else if (/text\/html/i.test(contentType)) {
     result.html = decodePart(headers, body);
-  } else {
-    result.text = decodePart(headers, body);
+  } else if (filename) {
+    result.attachments.push({
+      filename: decodeEncodedWords(filename),
+      contentType: contentType.split(';')[0].trim(),
+      content: decodePartBuffer(headers, body)
+    });
   }
+}
+
+function parseMail(raw) {
+  const split = raw.indexOf('\r\n\r\n');
+  const head = split === -1 ? raw : raw.slice(0, split);
+  const body = split === -1 ? '' : raw.slice(split + 4);
+  const headers = parseHeaders(head);
+  const result = {
+    to: decodeEncodedWords(headers.to),
+    from: decodeEncodedWords(headers.from),
+    subject: decodeEncodedWords(headers.subject),
+    text: '',
+    html: '',
+    attachments: []
+  };
+  collectPart(headers, body, result);
   return result;
 }
 
@@ -467,6 +491,15 @@ test('confirmation de commande : français, contenu complet, un seul e-mail malg
   assert.ok(mail.text.includes(`Total : ${order.total} ${order.currency}`));
   // Le lien pointe vers la vraie commande, pas vers une page générique.
   assert.ok(mail.html.includes(`/fr/orders/${order.id}/thank-you`), 'lien de la commande absent');
+
+  // La facture est réellement jointe au message SMTP, avec son numéro.
+  const invoiceAttachment = mail.attachments.find((entry) => entry.contentType === 'application/pdf');
+  assert.ok(invoiceAttachment, 'facture PDF jointe à la confirmation');
+  assert.match(invoiceAttachment.filename, /^facture-IS-\d{4}-\d{6}\.pdf$/);
+  const invoiceNumber = invoiceAttachment.filename.replace(/^facture-/, '').replace(/\.pdf$/, '');
+  const invoiceDocument = await PDFDocument.load(invoiceAttachment.content);
+  assert.equal(invoiceDocument.getTitle(), `Facture ${invoiceNumber}`);
+  assert.ok(String(invoiceDocument.getSubject()).includes(order.orderNumber), 'référence de commande dans la facture');
 });
 
 /* ── Reçu de don ──────────────────────────────────────────────────────── */

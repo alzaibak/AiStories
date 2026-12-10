@@ -21,6 +21,7 @@
     "test:attack": "node --test --test-force-exit tests/attack/api-attacks.attack.js"
   },
   "dependencies": {
+    "@pdf-lib/fontkit": "^1.1.1",
     "bcryptjs": "^3.0.3",
     "compression": "^1.8.2",
     "cors": "^2.8.5",

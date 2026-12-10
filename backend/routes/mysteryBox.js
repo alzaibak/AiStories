@@ -228,25 +228,30 @@ router.get('/me/mystery-boxes', ...readers, async (req, res, next) => {
   }
 });
 
-router.post('/mystery-box/:slug/notify', optionalAuthenticate, validateBody(schemas.notifySchema), async (req, res, next) => {
+router.post('/mystery-box/:slug/notify', authenticate, async (req, res, next) => {
   try {
-    const box = await MysteryBox.findOne({ where: { slug: req.params.slug } });
-    if (!box) return res.status(404).json({ message: 'Mystery box not found.' });
-    const email = req.body.email.trim().toLowerCase();
-    const language = req.body.language || requestedLanguage(req.user?.language);
+    const box = await MysteryBox.findOne({ where: { slug: req.params.slug }, attributes: ['id', 'status'] });
+    // A draft or archived box must look exactly like an unknown one, and the
+    // notification is tied to the signed-in account, never to a typed address.
+    if (!box || ['draft', 'archived'].includes(box.status)) {
+      return res.status(202).json({ ok: true });
+    }
+    const email = String(req.user.email || '').trim().toLowerCase();
+    if (!email) return res.status(202).json({ ok: true });
+    const language = requestedLanguage(req.body?.language || req.user.language);
     const [request, created] = await MysteryBoxNotifyRequest.findOrCreate({
       where: { boxId: box.id, email },
       defaults: {
         boxId: box.id,
         email,
-        userId: req.user?.id || null,
+        userId: req.user.id,
         language
       }
     });
-    if (!created && req.user && !request.userId) {
+    if (!created && !request.userId) {
       await request.update({ userId: req.user.id });
     }
-    res.status(created ? 201 : 200).json({ ok: true });
+    res.status(202).json({ ok: true });
   } catch (error) {
     next(error);
   }

@@ -40,6 +40,7 @@ const {
   Donation,
   EmailTemplate,
   ScheduledReminder,
+  EmailDelivery,
   PolicyPage
   , DownloadToken, DownloadLog
 } = require('../models');
@@ -116,6 +117,7 @@ const { slugFromLocalized } = require('../utils/slug');
 const { deliverEmail, composeTemplateMessage } = require('../utils/email');
 const { processDueReminders } = require('../utils/reminders');
 const { enqueueTemplateEmails } = require('../utils/emailQueue');
+const { createNotification, FAMILIES } = require('../utils/notifications');
 const { getClientAppUrl } = require('../utils/stripe');
 const {
   localizedQuizValue,
@@ -603,7 +605,7 @@ async function publishStory(req, story) {
   await story.save();
   try {
     const readers = await User.findAll({
-      attributes: ['id', 'language', 'emailPreferences'],
+      attributes: ['id', 'firstName', 'language', 'emailPreferences'],
       where: {
         role: 'READER',
         status: 'ACTIVE',
@@ -620,7 +622,7 @@ async function publishStory(req, story) {
         const language = requestedLanguage(reader.language);
         const storyTitle = story.translations?.[language]?.title || story.title;
         return {
-          firstName: '',
+          firstName: reader.firstName || '',
           storyTitle,
           actionUrl: `${publicUrl}/${language}/stories/${encodeURIComponent(story.slug)}`
         };
@@ -1735,6 +1737,20 @@ router.post('/quizzes/:id/attempts', authenticate, quizAttemptRateLimit, validat
     } catch (error) {
       console.error(`Impossible de mettre en file le résultat du quiz ${attempt.id} :`, error);
     }
+    const quizTitles = {
+      fr: `Résultat du quiz : ${score} %`,
+      en: `Quiz result: ${score}%`,
+      ar: `نتيجة الاختبار: ${score}%`
+    };
+    await createNotification({
+      userId: req.user.id,
+      type: 'quiz_result',
+      title: quizTitles[language],
+      body: localizedQuizValue(quiz.translations, language, 'title') || quiz.title || quiz.slug,
+      link: `/${language}/account?tab=overview`,
+      groupKey: `quiz:${quiz.id}`,
+      user: req.user
+    });
     res.json({
       attemptId: attempt.id,
       score,
@@ -2420,17 +2436,55 @@ router.post('/admin/system/email-templates/:id/test', authenticate, allowRoles('
       template,
       templateCode: template.code,
       language,
-      variables: { firstName: req.user.firstName, lastName: req.user.lastName, email: req.user.email }
+      variables: {
+        firstName: req.user.firstName,
+        lastName: req.user.lastName,
+        email: req.user.email,
+        // A test send must render every block, including the action button,
+        // without ever using a real code or a real order reference.
+        code: '000000',
+        orderId: 'TEST-0000',
+        total: '0.00',
+        currency: 'EUR',
+        amount: '0.00',
+        items: '• Exemple ×1 — 0.00 EUR',
+        shippingAddress: '—',
+        paymentLine: '—',
+        planName: 'Exemple',
+        invoiceNumber: 'TEST-0000',
+        periodEnd: new Date().toISOString().slice(0, 10),
+        actionUrl: (process.env.CLIENT_URL || process.env.CLIENT_DOMAIN || 'http://localhost:8080').split(',')[0].trim()
+      }
     });
     if (!message) return res.status(409).json({ message: 'Le modèle ne contient pas de texte pour cette langue.' });
     await deliverEmail({
       to: req.user.email,
-      subject: message.subject,
+      subject: `[TEST] ${message.subject}`,
       html: message.html,
       text: message.text,
-      purpose: `template-test:${template.code}`
+      purpose: `template-test:${template.code}`,
+      templateCode: template.code,
+      userId: req.user.id
     });
     res.json({ sent: true, email: req.user.email });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/admin/system/email-deliveries', authenticate, allowRoles('ADMIN', 'SUPER_ADMIN'), async (req, res, next) => {
+  try {
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25));
+    const where = ['sent', 'failed'].includes(req.query.status) ? { status: req.query.status } : {};
+    const result = await EmailDelivery.findAndCountAll({
+      where,
+      order: [['createdAt', 'DESC']],
+      limit,
+      offset: (page - 1) * limit
+    });
+    res.set('Cache-Control', 'private, no-store');
+    res.json({ items: result.rows, total: result.count, page, limit });
   } catch (error) {
     next(error);
   }
@@ -2462,23 +2516,41 @@ router.put('/admin/system/policy/:code', authenticate, allowRoles('ADMIN', 'SUPE
 
 router.post('/reminders', authenticate, async (req, res, next) => {
   try {
-    const code = String(req.body.code || '').trim();
     const scheduledAt = new Date(req.body.scheduledAt);
-    if (!/^[a-z0-9_-]{2,100}$/.test(code) || Number.isNaN(scheduledAt.getTime()) || scheduledAt <= new Date()) {
-      return res.status(400).json({ message: 'Le modèle et une date future valide sont requis.' });
-    }
-    if (code !== 'continue_reading') {
-      return res.status(400).json({ message: 'Seul le rappel de reprise de lecture peut être programmé par un lecteur.' });
+    if (Number.isNaN(scheduledAt.getTime()) || scheduledAt <= new Date()) {
+      return res.status(400).json({ message: 'Une date future valide est requise.' });
     }
     if (req.user.emailPreferences?.reminders === false) {
       return res.status(403).json({ message: 'Les rappels par e-mail sont désactivés dans vos préférences.' });
     }
+    // The client never supplies the link or the title: they are derived from a
+    // story the reader can actually open, so a branded e-mail cannot be turned
+    // into a phishing relay.
+    const storyId = Number(req.body.storyId);
+    if (!Number.isSafeInteger(storyId) || storyId < 1) {
+      return res.status(400).json({ message: 'Une histoire valide est requise.' });
+    }
+    const story = await Story.findByPk(storyId, { attributes: ['id', 'slug', 'status', 'translations', 'title'] });
+    if (!story || story.status !== 'published') {
+      return res.status(404).json({ message: 'Histoire introuvable.' });
+    }
+    const active = await ScheduledReminder.count({
+      where: { userId: req.user.id, code: 'continue_reading', status: 'pending' }
+    });
+    if (active >= 10) {
+      return res.status(429).json({ message: 'Trop de rappels programmés. Attendez qu’ils soient envoyés.' });
+    }
+    const language = requestedLanguage(req.body.language || req.user.language);
+    const storyTitle = story.translations?.[language]?.title || story.title;
     const reminder = await ScheduledReminder.create({
       userId: req.user.id,
-      code,
+      code: 'continue_reading',
       preferenceCategory: 'reminders',
       scheduledAt,
-      metadata: req.body.metadata && typeof req.body.metadata === 'object' ? req.body.metadata : {}
+      metadata: {
+        storyTitle,
+        actionUrl: `${getClientAppUrl()}/${language}/stories/${encodeURIComponent(story.slug)}`
+      }
     });
     res.status(201).json({ id: reminder.id, code: reminder.code, scheduledAt: reminder.scheduledAt });
   } catch (error) {
@@ -2488,11 +2560,22 @@ router.post('/reminders', authenticate, async (req, res, next) => {
 
 router.patch('/account/email-preferences', authenticate, async (req, res, next) => {
   try {
-    const { marketing, reminders } = req.body || {};
+    const { marketing, reminders, inApp } = req.body || {};
     if (typeof marketing !== 'boolean' || typeof reminders !== 'boolean') {
       return res.status(400).json({ message: 'Les préférences marketing et rappels doivent être booléennes.' });
     }
-    await req.user.update({ emailPreferences: { marketing, reminders } });
+    let nextInApp = req.user.emailPreferences?.inApp;
+    if (inApp !== undefined) {
+      if (!inApp || typeof inApp !== 'object' || Array.isArray(inApp)) {
+        return res.status(400).json({ message: 'Les préférences de notifications sont invalides.' });
+      }
+      nextInApp = { ...(req.user.emailPreferences?.inApp || {}) };
+      for (const family of FAMILIES) {
+        if (typeof inApp[family] !== 'boolean') continue;
+        nextInApp[family] = family === 'security' ? true : inApp[family];
+      }
+    }
+    await req.user.update({ emailPreferences: { marketing, reminders, ...(nextInApp ? { inApp: nextInApp } : {}) } });
     res.json({ emailPreferences: req.user.emailPreferences });
   } catch (error) {
     next(error);
@@ -3254,6 +3337,24 @@ async function notifyComingSoonPartPublished(story, part) {
     if (queued) {
       console.info(`Notifications de nouvelle partie mises en file : ${queued} destinataires pour la partie ${part.id}.`);
     }
+    await Promise.all(recipients.map((reader) => {
+      const language = requestedLanguage(reader.language);
+      const storyTitle = story.translations?.[language]?.title || story.title;
+      const titles = {
+        fr: `Nouvelle partie de ${storyTitle}`,
+        en: `New part of ${storyTitle}`,
+        ar: `جزء جديد من ${storyTitle}`
+      };
+      return createNotification({
+        userId: reader.id,
+        type: 'new_part',
+        title: titles[language],
+        body: part.translations?.[language]?.title || part.title || null,
+        link: `/${language}/stories/${encodeURIComponent(story.slug)}`,
+        groupKey: `story:${story.id}`,
+        user: reader
+      });
+    }));
   } catch (error) {
     console.error(`Impossible de mettre en file la notification de la partie ${part.id} :`, error);
   }

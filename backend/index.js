@@ -263,6 +263,7 @@ app.get('/api/v1/health', (req, res) => res.json({ status: 'ok', service: 'islam
 // Rapports de violation CSP envoyés par le navigateur (CSP en Report-Only).
 app.use('/api/v1', require('./routes/cspReports'));
 
+app.use('/api/v1', require('./routes/emailPreferences'));
 app.use('/api/v1', require('./routes/roleAuthentication'));
 app.use('/api/v1', require('./routes/cart'));
 app.use('/api/v1', paymentRoutes.router);

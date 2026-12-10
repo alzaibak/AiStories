@@ -181,15 +181,88 @@ router.get('/me/profile-summary', ...readers, async (req, res, next) => {
   }
 });
 
+function notificationPayload(row) {
+  const data = row.data && typeof row.data === 'object' ? row.data : {};
+  return {
+    id: row.id,
+    type: row.type,
+    title: row.title,
+    body: row.body,
+    link: typeof data.link === 'string' ? data.link : null,
+    groupKey: typeof data.groupKey === 'string' ? data.groupKey : null,
+    readAt: row.readAt,
+    createdAt: row.createdAt
+  };
+}
+
 router.get('/me/notifications', ...readers, async (req, res, next) => {
   try {
-    const notifications = await require('../models').Notification.findAll({
-      where: { userId: req.user.id },
-      order: [['createdAt', 'DESC']],
-      limit: 20
+    const { Notification } = require('../models');
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 20));
+    const cursor = Number(req.query.cursor);
+    const where = { userId: req.user.id };
+    if (Number.isSafeInteger(cursor) && cursor > 0) where.id = { [Op.lt]: cursor };
+    const rows = await Notification.findAll({
+      where,
+      order: [['id', 'DESC']],
+      limit: limit + 1
     });
+    const unreadCount = await Notification.count({ where: { userId: req.user.id, readAt: null } });
+    const page = rows.slice(0, limit);
     res.set('Cache-Control', 'private, no-store');
-    res.json({ notifications });
+    res.json({
+      items: page.map(notificationPayload),
+      unreadCount,
+      nextCursor: rows.length > limit ? page[page.length - 1].id : null
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/me/notifications/unread-count', ...readers, async (req, res, next) => {
+  try {
+    const { Notification } = require('../models');
+    const unreadCount = await Notification.count({ where: { userId: req.user.id, readAt: null } });
+    res.set('Cache-Control', 'private, no-store');
+    res.json({ unreadCount });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/me/notifications/read-all', ...readers, async (req, res, next) => {
+  try {
+    const { Notification } = require('../models');
+    const [updated] = await Notification.update(
+      { readAt: new Date() },
+      { where: { userId: req.user.id, readAt: null } }
+    );
+    res.set('Cache-Control', 'private, no-store');
+    res.json({ updated });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/me/notifications/:id/read', ...readers, async (req, res, next) => {
+  try {
+    const { Notification } = require('../models');
+    const id = parseId(req.params.id, 'Notification');
+    const [updated] = await Notification.update(
+      { readAt: new Date() },
+      { where: { id, userId: req.user.id, readAt: null } }
+    );
+    if (!updated) {
+      const existing = await Notification.findOne({ where: { id, userId: req.user.id } });
+      if (!existing) {
+        const error = new Error('Notification introuvable.');
+        error.status = 404;
+        throw error;
+      }
+    }
+    res.set('Cache-Control', 'private, no-store');
+    res.status(204).end();
   } catch (error) {
     next(error);
   }

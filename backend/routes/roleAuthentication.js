@@ -51,6 +51,117 @@ function publicUser(user) {
   return result;
 }
 
+const EXISTING_ACCOUNT_COPY = {
+  fr: {
+    subject: 'Votre compte Islamic Stories existe déjà',
+    title: 'Votre compte existe déjà',
+    intro: 'Cette adresse est déjà associée à un compte Islamic Stories. Aucun nouveau compte n’a été créé.',
+    action: 'Se connecter',
+    footnote: 'Mot de passe oublié ? Utilisez « Mot de passe oublié » sur la page de connexion.',
+    note: 'Vous recevez ce message parce qu’une inscription a été tentée avec cette adresse.'
+  },
+  en: {
+    subject: 'Your Islamic Stories account already exists',
+    title: 'Your account already exists',
+    intro: 'This address is already linked to an Islamic Stories account. No new account was created.',
+    action: 'Sign in',
+    footnote: 'Forgot your password? Use “Forgot password” on the sign-in page.',
+    note: 'You are receiving this because a registration was attempted with this address.'
+  },
+  ar: {
+    subject: 'حسابك في حكايات إسلامية موجود بالفعل',
+    title: 'حسابك موجود بالفعل',
+    intro: 'هذا العنوان مرتبط بالفعل بحساب في حكايات إسلامية. لم يتم إنشاء حساب جديد.',
+    action: 'تسجيل الدخول',
+    footnote: 'نسيت كلمة المرور؟ استخدم «نسيت كلمة المرور» في صفحة الدخول.',
+    note: 'وصلتك هذه الرسالة لأن محاولة تسجيل تمت بهذا العنوان.'
+  }
+};
+
+const ADMIN_RESET_COPY = {
+  fr: {
+    subject: 'Réinitialisation du mot de passe administrateur',
+    title: 'Réinitialisation du mot de passe',
+    intro: 'Une réinitialisation de mot de passe a été demandée pour votre compte administrateur.',
+    action: 'Définir un nouveau mot de passe',
+    footnote: 'Ce lien expire dans 15 minutes et ne peut être utilisé qu’une seule fois.',
+    note: 'Si vous n’avez pas demandé cette réinitialisation, ignorez ce message : votre mot de passe actuel reste inchangé.'
+  },
+  en: {
+    subject: 'Administrator password reset',
+    title: 'Reset your password',
+    intro: 'A password reset was requested for your administrator account.',
+    action: 'Set a new password',
+    footnote: 'This link expires in 15 minutes and can be used only once.',
+    note: 'If you did not request it, ignore this message: your current password stays unchanged.'
+  },
+  ar: {
+    subject: 'إعادة تعيين كلمة مرور المسؤول',
+    title: 'إعادة تعيين كلمة المرور',
+    intro: 'تم طلب إعادة تعيين كلمة المرور لحساب المسؤول الخاص بك.',
+    action: 'تعيين كلمة مرور جديدة',
+    footnote: 'تنتهي صلاحية هذا الرابط خلال 15 دقيقة ويمكن استخدامه مرة واحدة فقط.',
+    note: 'إذا لم تطلب ذلك، تجاهل هذه الرسالة: كلمة المرور الحالية تبقى كما هي.'
+  }
+};
+
+const ADMIN_CHANGED_COPY = {
+  fr: {
+    subject: 'Mot de passe administrateur modifié',
+    title: 'Mot de passe administrateur modifié',
+    intro: 'Le mot de passe de votre compte superadministrateur vient d’être modifié.',
+    footnote: 'Aucune autre action n’est nécessaire si vous êtes bien à l’origine de ce changement.',
+    note: 'Si vous n’êtes pas à l’origine de ce changement, contactez immédiatement l’équipe technique.'
+  },
+  en: {
+    subject: 'Administrator password changed',
+    title: 'Administrator password changed',
+    intro: 'The password of your super-administrator account was just changed.',
+    footnote: 'No further action is needed if you made this change.',
+    note: 'If you did not make this change, contact the technical team immediately.'
+  },
+  ar: {
+    subject: 'تم تغيير كلمة مرور المسؤول',
+    title: 'تم تغيير كلمة مرور المسؤول',
+    intro: 'تم للتو تغيير كلمة مرور حساب المسؤول الأعلى.',
+    footnote: 'لا حاجة إلى أي إجراء آخر إذا كنت أنت من قام بهذا التغيير.',
+    note: 'إذا لم تقم بهذا التغيير، فاتصل بالفريق التقني فورًا.'
+  }
+};
+
+function localizedCopy(map, language) {
+  return map[['ar', 'en', 'fr'].includes(language) ? language : 'fr'];
+}
+
+async function sendExistingAccountEmail(email, language) {
+  const locale = ['ar', 'en', 'fr'].includes(language) ? language : 'fr';
+  const copy = EXISTING_ACCOUNT_COPY[locale];
+  const origin = (process.env.CLIENT_URL || process.env.CLIENT_DOMAIN || process.env.CLIENT_APP_URL || '')
+    .split(',')[0]
+    .trim()
+    .replace(/\/$/, '');
+  if (!origin) return;
+  const actionUrl = `${origin}/${locale}/login?email=${encodeURIComponent(email)}`;
+  const message = composeEmail({
+    language: locale,
+    preheader: copy.subject,
+    title: copy.title,
+    intro: copy.intro,
+    actionUrl,
+    actionLabel: copy.action,
+    footnote: copy.footnote,
+    note: copy.note
+  });
+  await deliverEmail({
+    to: email,
+    purpose: 'existing-account',
+    templateCode: 'account_exists',
+    subject: copy.subject,
+    html: message.html,
+    text: message.text
+  });
+}
+
 function adminResetUrl(email, token, language) {
   const origin = process.env.ADMIN_URL;
   let url;
@@ -168,6 +279,16 @@ router.post('/reader/auth/register/request-code', validateBody(verificationReque
       retryAfterSeconds: result.retryAfter
     });
   } catch (error) {
+    if (error.status === 409) {
+      // Never reveal whether the address has an account to the caller: the
+      // owner is told by e-mail, the visitor sees the same 202 either way.
+      await sendExistingAccountEmail(req.body.email, req.body.language).catch(() => {});
+      return res.status(202).json({
+        message: 'Si cette adresse peut être utilisée, un e-mail vient d’être envoyé.',
+        expiresInSeconds: READER_POLICY.lifetimeMinutes * 60,
+        retryAfterSeconds: RESEND_DELAY_SECONDS
+      });
+    }
     if (error.retryAfter) res.set('Retry-After', String(error.retryAfter));
     next(error);
   }
@@ -802,18 +923,21 @@ router.post('/admin/superadmin/change-password', authenticate, allowRoles('SUPER
     await req.user.save();
     await recordAudit(req, 'SUPERADMIN_PASSWORD_CHANGED', 'User', req.user.id);
     try {
+      const copy = localizedCopy(ADMIN_CHANGED_COPY, req.user.language);
       const message = composeEmail({
         language: req.user.language,
-        preheader: 'Le mot de passe de votre compte superadministrateur vient d’être modifié.',
-        title: 'Mot de passe administrateur modifié',
-        intro: 'Le mot de passe de votre compte superadministrateur vient d’être modifié.',
-        note: 'Si vous n’êtes pas à l’origine de ce changement, contactez immédiatement l’équipe technique.',
-        footnote: 'Aucune autre action n’est nécessaire si vous êtes bien à l’origine de ce changement.'
+        preheader: copy.subject,
+        title: copy.title,
+        intro: copy.intro,
+        note: copy.note,
+        footnote: copy.footnote
       });
       await deliverEmail({
         to: req.user.email,
         purpose: 'superadmin-password-changed',
-        subject: 'Mot de passe administrateur modifié',
+        userId: req.user.id,
+        templateCode: 'admin_password_changed',
+        subject: copy.subject,
         html: message.html,
         text: message.text
       });
@@ -846,20 +970,23 @@ router.post('/admin/users/:id/reset-password', authenticate, allowRoles('SUPER_A
     });
     const link = adminResetUrl(target.email, token, target.language);
     try {
+      const copy = localizedCopy(ADMIN_RESET_COPY, target.language);
       const message = composeEmail({
         language: target.language,
-        preheader: 'Un lien pour définir un nouveau mot de passe administrateur.',
-        title: 'Réinitialisation du mot de passe',
-        intro: 'Une réinitialisation de mot de passe a été demandée pour votre compte administrateur.',
+        preheader: copy.subject,
+        title: copy.title,
+        intro: copy.intro,
         actionUrl: link,
-        actionLabel: 'Définir un nouveau mot de passe',
-        footnote: 'Ce lien expire dans 15 minutes et ne peut être utilisé qu’une seule fois.',
-        note: 'Si vous n’avez pas demandé cette réinitialisation, ignorez ce message : votre mot de passe actuel reste inchangé.'
+        actionLabel: copy.action,
+        footnote: copy.footnote,
+        note: copy.note
       });
       await deliverEmail({
         to: target.email,
         purpose: 'admin-password-reset',
-        subject: 'Réinitialisation du mot de passe administrateur',
+        userId: target.id,
+        templateCode: 'admin_password_reset_link',
+        subject: copy.subject,
         html: message.html,
         text: message.text
       });

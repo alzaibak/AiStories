@@ -219,6 +219,44 @@ function orderStatusLabel(order: {
   return t('قيد التجهيز');
 }
 
+const INVOICE_STATUSES = new Set(['paid', 'fulfilled', 'partially_refunded', 'refunded']);
+
+function InvoiceDownloadButton({ orderId, t }: { orderId: number; t: (text: string) => string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function download() {
+    setBusy(true);
+    setError(null);
+    try {
+      const file = await api.getBlob(`/orders/${orderId}/invoice`);
+      const objectUrl = URL.createObjectURL(file);
+      const anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = `facture-commande-${orderId}.pdf`;
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : t('تعذر تنزيل الفاتورة.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <button
+      type="button"
+      disabled={busy}
+      onClick={() => void download()}
+      className="inline-flex items-center gap-2 rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-brand-soft disabled:opacity-50"
+    >
+      {busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+      {t(busy ? 'جارٍ تجهيز الفاتورة…' : 'تحميل الفاتورة')}
+    </button>
+    {error && <p role="alert" className="w-full rounded-xl border border-danger bg-danger-soft p-2 text-xs text-danger">{error}</p>}
+  </>;
+}
+
 const MYSTERY_BOX_STATUS_LABELS: Record<string, string> = {
   pending: 'قيد التأكيد',
   paid: 'مدفوع',
@@ -329,6 +367,9 @@ export function ProfilePage() {
   const [recurringError, setRecurringError] = useState<string | null>(null);
   const [cancelingDonationId, setCancelingDonationId] = useState<number | null>(null);
   const [preferences, setPreferences] = useState({ marketing: true, reminders: true });
+  const [inAppPreferences, setInAppPreferences] = useState<Record<string, boolean>>({
+    orders: true, donations: true, returns: true, badges: true, content: true, security: true
+  });
   const [savingPreferences, setSavingPreferences] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [subscriptionBusy, setSubscriptionBusy] = useState<number | null>(null);
@@ -348,8 +389,23 @@ export function ProfilePage() {
 
   useEffect(() => { if (user) void load(); }, [load, user]);
 
+  // E-mails link to `?tab=settings` (preferences, unsubscribe): open that tab
+  // directly, including after the sign-in redirect.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const requested = new URLSearchParams(window.location.search).get('tab');
+    if (requested && (TABS as readonly string[]).includes(requested)) setTab(requested as Tab);
+  }, []);
+
   useEffect(() => {
     if (user?.emailPreferences) setPreferences(user.emailPreferences);
+  }, [user?.emailPreferences]);
+
+  useEffect(() => {
+    const stored = user?.emailPreferences?.inApp;
+    if (stored && typeof stored === 'object') {
+      setInAppPreferences((current) => ({ ...current, ...stored, security: true }));
+    }
   }, [user?.emailPreferences]);
 
   useEffect(() => {
@@ -455,7 +511,7 @@ export function ProfilePage() {
   async function savePreferences() {
     setSavingPreferences(true);
     try {
-      await api.patch('/account/email-preferences', preferences);
+      await api.patch('/account/email-preferences', { ...preferences, inApp: inAppPreferences });
       setNotice(t('تم حفظ التفضيلات.'));
       await refreshUser();
     } catch (caught) {
@@ -1225,6 +1281,9 @@ export function ProfilePage() {
                         </p>
                       )}
                       <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                        {INVOICE_STATUSES.has(order.normalizedStatus || order.status) && (
+                          <InvoiceDownloadButton orderId={order.id} t={t} />
+                        )}
                         {order.return.existingRequest
                           ? (
                             <p className="text-xs font-semibold text-gold-ink">
@@ -1519,6 +1578,34 @@ export function ProfilePage() {
                       {savingPreferences && <Loader2 size={14} className="animate-spin" />}
                       {savingPreferences ? t('جارٍ الحفظ…') : t('حفظ التفضيلات')}
                     </button>
+                  </div>
+
+                  <div className="rounded-2xl border border-line bg-surface p-5">
+                    <h2 className="text-sm font-semibold uppercase tracking-wide text-brand-ink">
+                      {language === 'fr' ? 'Notifications dans l’application' : language === 'en' ? 'In-app notifications' : 'الإشعارات داخل الموقع'}
+                    </h2>
+                    <p className="mt-1 text-xs text-ink-muted">
+                      {language === 'fr' ? 'Choisissez ce qui apparaît dans la cloche.' : language === 'en' ? 'Choose what appears in the bell.' : 'اختر ما يظهر في جرس الإشعارات.'}
+                    </p>
+                    {([
+                      ['orders', language === 'fr' ? 'Commandes et livraisons' : language === 'en' ? 'Orders and deliveries' : 'الطلبات والتوصيل'],
+                      ['donations', language === 'fr' ? 'Dons et campagnes' : language === 'en' ? 'Donations and campaigns' : 'التبرعات والحملات'],
+                      ['returns', language === 'fr' ? 'Retours et remboursements' : language === 'en' ? 'Returns and refunds' : 'الإرجاعات والاسترداد'],
+                      ['badges', language === 'fr' ? 'Badges et niveaux' : language === 'en' ? 'Badges and levels' : 'الشارات والمستويات'],
+                      ['content', language === 'fr' ? 'Nouvelles histoires et quiz' : language === 'en' ? 'New stories and quizzes' : 'القصص والاختبارات الجديدة'],
+                      ['security', language === 'fr' ? 'Alertes de sécurité (toujours activées)' : language === 'en' ? 'Security alerts (always on)' : 'تنبيهات الأمان (مفعّلة دائمًا)']
+                    ] as const).map(([family, label]) => (
+                      <label key={family} className="mt-2 flex items-center justify-between gap-3 text-sm font-semibold text-ink">
+                        {label}
+                        <input
+                          type="checkbox"
+                          checked={family === 'security' ? true : inAppPreferences[family] !== false}
+                          disabled={family === 'security'}
+                          onChange={(event) => setInAppPreferences((current) => ({ ...current, [family]: event.target.checked }))}
+                          className="h-4 w-4 rounded border-line"
+                        />
+                      </label>
+                    ))}
                   </div>
 
                   <div className="rounded-2xl border border-line bg-surface p-5">

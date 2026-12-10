@@ -2,6 +2,8 @@ const { Op } = require('sequelize');
 const { ScheduledReminder, User, sequelize } = require('../models');
 const { sendTemplateEmail } = require('./email');
 const { logError } = require('./errorLogging');
+const { unsubscribeUrl } = require('./unsubscribe');
+const { orderConfirmationAttachment } = require('./orderInvoice');
 
 /** Backoff exponentiel : 2 min, 4 min, 8 min… plafonné à 1 h. */
 const BASE_DELAY_MS = 2 * 60 * 1000;
@@ -51,20 +53,51 @@ async function processDueReminders({ limit = 100, now = new Date() } = {}) {
         continue;
       }
 
+      // La facture est créée avant l'envoi et conserve son numéro : un échec
+      // SMTP ne réattribue jamais un nouveau numéro à la même commande.
+      let attachments = [];
+      let invoiceNumber = null;
+      if (reminder.code === 'order_confirmation' && reminder.metadata?.attachInvoice === true) {
+        try {
+          const generated = await orderConfirmationAttachment(reminder.metadata.orderId);
+          attachments = [generated.attachment];
+          invoiceNumber = generated.invoice.number;
+        } catch (error) {
+          // Une commande absente (ligne de test ou donnée purgée) ne doit pas
+          // bloquer la confirmation ; une vraie panne, elle, reste réessayée.
+          const ignorable = ['ORDER_NOT_FOUND', 'SequelizeForeignKeyConstraintError', 'ER_NO_REFERENCED_ROW_2'];
+          const kinds = [error?.code, error?.name].filter(Boolean);
+          if (!kinds.some((kind) => ignorable.includes(kind))) throw error;
+          logError(`Facture indisponible pour la commande ${reminder.metadata.orderId} : confirmation envoyée sans pièce jointe.`);
+        }
+      }
+
       const delivered = await sendTemplateEmail({
         templateCode: reminder.code,
         to: user.email,
         language: user.language,
+        userId: user.id,
+        preferenceCategory: reminder.preferenceCategory,
+        unsubscribeUrl: reminder.preferenceCategory === 'transactional'
+          ? null
+          : unsubscribeUrl(user.id, { category: reminder.preferenceCategory === 'marketing' ? 'marketing' : 'reminders' }),
         variables: {
           ...(reminder.metadata && typeof reminder.metadata === 'object' ? reminder.metadata : {}),
           firstName: user.firstName,
           lastName: user.lastName,
-          email: user.email
+          email: user.email,
+          ...(invoiceNumber ? { invoiceNumber } : {})
         },
-        purpose: `reminder:${reminder.code}`
+        purpose: `reminder:${reminder.code}`,
+        attachments
       });
       if (!delivered) {
-        await reminder.update({ status: 'cancelled' }, { transaction });
+        // Missing or inactive template: make it visible instead of cancelling
+        // the row silently, so the admin can fix the template and resend.
+        const attempts = Number(reminder.attempts || 0) + 1;
+        await reminder.update({ status: 'failed', attempts }, { transaction });
+        failed += 1;
+        logError(`E-mail non envoyé : modèle « ${reminder.code} » absent ou inactif (file ${id}).`);
       } else {
         await reminder.update({ status: 'sent', sentAt: now }, { transaction });
         sent += 1;

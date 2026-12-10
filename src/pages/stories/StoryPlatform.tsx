@@ -7,6 +7,7 @@ import { translateText as t, translateTree, type SiteLanguage } from '@/lib/loca
 import { localizeAuthError } from '@/lib/authErrors';
 import { useSiteTheme } from '@/contexts/SiteThemeContext';
 import { BrandMark } from '@/components/ui/BrandMark';
+import { NotificationBell } from '@/components/NotificationBell';
 import { buttonClasses } from '@/components/ui/Button';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { MysteryBoxBar, MysteryBoxCard, formatMoney as formatBoxPrice } from '@/components/mystery-box/MysteryBoxCard';
@@ -463,6 +464,7 @@ function Header() {
         </nav>
 
         <div className="ms-auto flex items-center gap-1">
+          {user?.role === 'READER' && <NotificationBell language={language} />}
           <Link to="/cart" className={`${iconButton} relative`} aria-label={t('سلة المشتريات', language)}>
             <ShoppingBag size={19} strokeWidth={1.9} />
             {cartCount > 0 && <span className="absolute -end-0.5 -top-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-brand px-1 text-[10px] font-semibold text-brand-on">{cartCount > 99 ? '99+' : cartCount}</span>}

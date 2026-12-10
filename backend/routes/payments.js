@@ -61,6 +61,7 @@ const { recordAudit } = require('../utils/audit');
 const { requestedLanguage } = require('../utils/contentLocalization');
 const { localizePlan } = require('../utils/planLocalization');
 const { sendTemplateEmail } = require('../utils/email');
+const { orderConfirmationAttachment } = require('../utils/orderInvoice');
 const { getReturnPolicy } = require('../utils/returns/policy');
 const {
   orderRefundableAmountMinor,
@@ -87,6 +88,7 @@ const {
   settleMysteryBoxPurchase
 } = require('../utils/mysteryBoxService');
 const { enqueueTransactionalEmail } = require('../utils/emailQueue');
+const { createNotification } = require('../utils/notifications');
 
 const router = express.Router();
 const readers = [authenticate, allowRoles('READER')];
@@ -267,6 +269,41 @@ function orderActionUrl(order, language) {
   return `${getClientAppUrl()}/${language}/orders/${order.id}/thank-you`;
 }
 
+const ORDER_EMAIL_COPY = {
+  fr: { digital: 'Produits numériques — aucun envoi postal', card: 'Carte bancaire', paypal: 'PayPal', title: 'Commande #{} confirmée' },
+  en: { digital: 'Digital products — no postal delivery', card: 'Card', paypal: 'PayPal', title: 'Order #{} confirmed' },
+  ar: { digital: 'منتجات رقمية — دون إرسال بريدي', card: 'بطاقة بنكية', paypal: 'PayPal', title: 'تم تأكيد الطلب #{}' }
+};
+
+function shippingAddressText(order, language) {
+  const copy = ORDER_EMAIL_COPY[language] || ORDER_EMAIL_COPY.fr;
+  const address = order.shippingAddress;
+  if (!address || typeof address !== 'object') return copy.digital;
+  return [
+    address.name,
+    address.line1,
+    address.line2,
+    [address.postalCode, address.city].filter(Boolean).join(' '),
+    address.country
+  ].filter(Boolean).join(', ') || copy.digital;
+}
+
+async function orderEmailVariables(order, language, transaction) {
+  const items = await StoreOrderItem.findAll({
+    where: { orderId: order.id },
+    order: [['id', 'ASC']],
+    transaction
+  });
+  const copy = ORDER_EMAIL_COPY[language] || ORDER_EMAIL_COPY.fr;
+  return {
+    items: items.length
+      ? items.map((item) => `• ${item.titleSnapshot} ×${item.quantity} — ${(Number(item.unitPrice) * Number(item.quantity)).toFixed(2)} ${order.currency}`).join('\n')
+      : '—',
+    shippingAddress: shippingAddressText(order, language),
+    paymentLine: order.paymentProvider === 'paypal' ? copy.paypal : copy.card
+  };
+}
+
 /** Met en file la confirmation de commande, dans la transaction du webhook. */
 async function enqueueOrderConfirmationEmail(order, transaction) {
   if (!order?.userId) return;
@@ -280,9 +317,22 @@ async function enqueueOrderConfirmationEmail(order, transaction) {
       orderId: order.id,
       total: order.total,
       currency: order.currency,
-      actionUrl: orderActionUrl(order, language)
+      ...(await orderEmailVariables(order, language, transaction)),
+      actionUrl: orderActionUrl(order, language),
+      // Demande au processeur de file de joindre la facture numérotée.
+      attachInvoice: true
     },
     dedupeKey: `order-confirmation:${order.id}`,
+    transaction
+  });
+  const copy = ORDER_EMAIL_COPY[language] || ORDER_EMAIL_COPY.fr;
+  await createNotification({
+    userId: reader.id,
+    type: 'order_paid',
+    title: copy.title.replace('{}', String(order.orderNumber || order.id)),
+    body: `${order.total} ${order.currency}`,
+    link: `/${language}/orders/${order.id}/thank-you`,
+    groupKey: 'orders',
     transaction
   });
 }
@@ -297,7 +347,7 @@ async function enqueueDonationReceiptEmail(donation, { campaign, transaction } =
     ? await DonationCampaign.findByPk(donation.campaignId, { transaction })
     : campaign;
   const reference = { campaign: relatedCampaign || null };
-  await enqueueTransactionalEmail({
+      await enqueueTransactionalEmail({
     templateCode: 'donation_receipt',
     userId: donor.id,
     variables: {
@@ -307,6 +357,16 @@ async function enqueueDonationReceiptEmail(donation, { campaign, transaction } =
       actionUrl: donationActionUrl(reference, language)
     },
     dedupeKey: `donation-receipt:${donation.id}`,
+    transaction
+  });
+  const titles = { fr: `Don de ${donation.amount} ${donation.currency} reçu`, en: `Donation of ${donation.amount} ${donation.currency} received`, ar: `تم استلام تبرع بقيمة ${donation.amount} ${donation.currency}` };
+  await createNotification({
+    userId: donor.id,
+    type: 'donation_received',
+    title: titles[language],
+    body: relatedCampaign ? donationCampaignTitle(reference, language) : null,
+    link: donationActionUrl(reference, language).replace(getClientAppUrl(), ''),
+    groupKey: 'donations',
     transaction
   });
 }
@@ -1683,12 +1743,22 @@ async function handleStripeEvent(event, transaction, req = null) {
             : null;
           if (subscription && subscriber) {
             const language = requestedLanguage(subscriber.language);
+            const periodEnd = object.lines?.data?.[0]?.period?.end;
+            const amountMinor = Number(object.amount_paid ?? object.amount_due ?? 0);
+            const amount = Number.isFinite(amountMinor) ? (amountMinor / 100).toFixed(2) : '';
+            const currency = String(object.currency || subscription.plan?.currency || '').toUpperCase();
             await enqueueTransactionalEmail({
               templateCode: 'subscription_renewal',
               userId: subscriber.id,
               variables: {
                 planName: subscription.plan?.translations?.[language]?.name || subscription.plan?.name || '',
-                actionUrl: `${getClientAppUrl()}/${language}/account`
+                invoiceNumber: object.number || object.id || '',
+                amount,
+                currency,
+                periodEnd: periodEnd
+                  ? new Intl.DateTimeFormat(language === 'ar' ? 'ar' : language, { dateStyle: 'long' }).format(new Date(periodEnd * 1000))
+                  : '',
+                actionUrl: `${getClientAppUrl()}/${language}/account?tab=subscription`
               },
               dedupeKey: `subscription-renewal:${subscription.id}:${object.id}`,
               transaction
@@ -1700,6 +1770,30 @@ async function handleStripeEvent(event, transaction, req = null) {
     case 'invoice.payment_failed':
       await syncInvoiceStatus(object, 'past_due', transaction);
       await failRecurringDonationInvoice(object, transaction);
+      {
+        const stripeSubscriptionId = getInvoiceSubscriptionId(object);
+        const subscription = stripeSubscriptionId
+          ? await Subscription.findOne({
+            where: { stripeSubscriptionId },
+            include: [{ model: Plan, as: 'plan', attributes: ['name', 'translations'] }],
+            transaction
+          })
+          : null;
+        if (subscription) {
+          const subscriber = await User.findByPk(subscription.userId, { attributes: ['id', 'language'], transaction });
+          const language = requestedLanguage(subscriber?.language);
+          await enqueueTransactionalEmail({
+            templateCode: 'subscription_payment_failed',
+            userId: subscription.userId,
+            variables: {
+              planName: subscription.plan?.translations?.[language]?.name || subscription.plan?.name || '',
+              actionUrl: `${getClientAppUrl()}/${language}/account?tab=subscription`
+            },
+            dedupeKey: `subscription-payment-failed:${subscription.id}:${object.id}`,
+            transaction
+          });
+        }
+      }
       break;
     case 'charge.refunded':
       await refundStoreOrder(object, transaction);
@@ -2949,6 +3043,29 @@ router.get('/orders/:id/status', ...readers, async (req, res, next) => {
   }
 });
 
+const INVOICE_ORDER_STATUSES = new Set(['paid', 'fulfilled', 'partially_refunded', 'refunded']);
+
+router.get('/orders/:id/invoice', ...readers, async (req, res, next) => {
+  try {
+    const orderId = parseId(req.params.id, 'Order');
+    // Le filtre `userId` renvoie 404 à un autre lecteur : l'existence de la
+    // commande n'est jamais révélée.
+    const order = await loadOrderForUser(orderId, req.user.id);
+    if (!order) return res.status(404).json({ message: 'Order not found.', code: 'ORDER_NOT_FOUND' });
+    if (!INVOICE_ORDER_STATUSES.has(normalizeOrderStatus(order.status))) {
+      return res.status(409).json({ message: 'This order has no invoice yet.', code: 'INVOICE_NOT_AVAILABLE' });
+    }
+    const { attachment } = await orderConfirmationAttachment(order.id);
+    res.set('Cache-Control', 'private, no-store');
+    res.set('Content-Type', 'application/pdf');
+    res.set('Content-Disposition', `attachment; filename="${attachment.filename}"`);
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.send(attachment.content);
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/orders/:id', ...readers, async (req, res, next) => {
   try {
     const order = await loadOrderForUser(parseId(req.params.id, 'Order'), req.user.id);
@@ -3381,6 +3498,7 @@ router.post('/admin/store-orders/:id/resend-confirmation', ...admins, async (req
     }
     if (!order.user?.email) return res.status(409).json({ message: 'The reader has no email address.', code: 'EMAIL_MISSING' });
     const language = requestedLanguage(order.user.language);
+    const { invoice, attachment } = await orderConfirmationAttachment(order.id);
     await sendRequiredTemplateEmail({
       templateCode: 'order_confirmation',
       to: order.user.email,
@@ -3388,11 +3506,14 @@ router.post('/admin/store-orders/:id/resend-confirmation', ...admins, async (req
       variables: {
         firstName: order.user.firstName,
         orderId: order.id,
+        invoiceNumber: invoice.number,
         total: order.total,
         currency: order.currency,
+        ...(await orderEmailVariables(order, language)),
         actionUrl: orderActionUrl(order, language)
       },
-      purpose: 'order confirmation resend'
+      purpose: 'order confirmation resend',
+      attachments: [attachment]
     });
     await recordAudit(req, 'RESEND_ORDER_CONFIRMATION', 'StoreOrder', order.id);
     res.json({ id: order.id, sent: true });

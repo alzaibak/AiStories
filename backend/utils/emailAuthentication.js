@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const { composeEmail } = require('./emailLayout');
+const { preferencesUrl } = require('./unsubscribe');
 
 const READER_POLICY = { digits: 6, lifetimeMinutes: 10, maxAttempts: 5 };
 const ADMIN_POLICY = { digits: 8, lifetimeMinutes: 10, maxAttempts: 3 };
@@ -129,7 +130,8 @@ function localizedEmail(language, code, purpose, actionUrl) {
       actionUrl,
       actionLabel: copy.action,
       footnote: `${copy.expiry} ${copy.minutes}.`,
-      note: copy.ignore
+      note: copy.ignore,
+      preferencesUrl: preferencesUrl(language)
     })
   };
 }

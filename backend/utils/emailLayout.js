@@ -5,8 +5,8 @@ const PALETTE = {
   ink: '#12241f',
   body: '#3f544d',
   muted: '#71887f',
-  brand: '#0b6b50',
-  brandDeep: '#08523d',
+  brand: '#14a36f',
+  brandDeep: '#0e7a52',
   mint: '#eef8f2',
   mintBorder: '#cfe8dc',
   soft: '#fbfdfc'
@@ -25,7 +25,10 @@ const STRINGS = {
     buttonFallback: 'Si le bouton ne fonctionne pas, copiez ce lien dans votre navigateur :',
     footerNote: 'Vous recevez cet e-mail parce qu’une action a été demandée avec cette adresse sur Islamic Stories.',
     signoff: 'L’équipe Islamic Stories',
-    defaultAction: 'Ouvrir Islamic Stories'
+    defaultAction: 'Ouvrir Islamic Stories',
+    contact: 'Une question ?',
+    manageEmails: 'Gérer mes e-mails',
+    unsubscribe: 'Se désinscrire des annonces'
   },
   en: {
     lang: 'en',
@@ -37,7 +40,10 @@ const STRINGS = {
     buttonFallback: 'If the button does not work, copy this link into your browser:',
     footerNote: 'You are receiving this email because an action was requested with this address on Islamic Stories.',
     signoff: 'The Islamic Stories team',
-    defaultAction: 'Open Islamic Stories'
+    defaultAction: 'Open Islamic Stories',
+    contact: 'A question?',
+    manageEmails: 'Manage my emails',
+    unsubscribe: 'Unsubscribe from announcements'
   },
   ar: {
     lang: 'ar',
@@ -49,7 +55,10 @@ const STRINGS = {
     buttonFallback: 'إذا لم يعمل الزر، انسخ هذا الرابط إلى متصفحك:',
     footerNote: 'وصلتك هذه الرسالة لأن طلبًا تم باستخدام هذا العنوان في حكايات إسلامية.',
     signoff: 'فريق حكايات إسلامية',
-    defaultAction: 'افتح حكايات إسلامية'
+    defaultAction: 'افتح حكايات إسلامية',
+    contact: 'لديك سؤال؟',
+    manageEmails: 'إدارة رسائلي',
+    unsubscribe: 'إلغاء الاشتراك في الإعلانات'
   }
 };
 
@@ -147,6 +156,27 @@ function actionBlock({ actionUrl, actionLabel, font, align }) {
 </td></tr></table>`;
 }
 
+function footerBlock({ copy, font, align, contactEmail, legalName, postalAddress, preferencesUrl, unsubscribeUrl }) {
+  const lines = [];
+  if (legalName || postalAddress) {
+    lines.push(`<p class="email-muted" style="margin:8px 0 0;font-family:${font};font-size:11px;line-height:1.6;color:${PALETTE.muted}">${escapeHtml([legalName, postalAddress].filter(Boolean).join(' · '))}</p>`);
+  }
+  if (contactEmail) {
+    lines.push(`<p class="email-muted" style="margin:8px 0 0;font-family:${font};font-size:12px;line-height:1.65;color:${PALETTE.muted}">${escapeHtml(copy.contact)} <a class="email-link" href="mailto:${escapeHtml(contactEmail)}" style="color:${PALETTE.brand};text-decoration:underline">${escapeHtml(contactEmail)}</a></p>`);
+  }
+  const links = [];
+  if (preferencesUrl) {
+    links.push(`<a class="email-link" href="${escapeHtml(preferencesUrl)}" style="color:${PALETTE.brand};text-decoration:underline">${escapeHtml(copy.manageEmails)}</a>`);
+  }
+  if (unsubscribeUrl) {
+    links.push(`<a class="email-link" href="${escapeHtml(unsubscribeUrl)}" style="color:${PALETTE.brand};text-decoration:underline">${escapeHtml(copy.unsubscribe)}</a>`);
+  }
+  if (links.length) {
+    lines.push(`<p class="email-muted" style="margin:10px 0 0;font-family:${font};font-size:12px;line-height:1.65;color:${PALETTE.muted};text-align:${align}">${links.join(' · ')}</p>`);
+  }
+  return lines.join('\n');
+}
+
 function noteBlock({ note, font, dir }) {
   const gapSide = dir === 'rtl' ? 'border-right' : 'border-left';
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 0">
@@ -166,7 +196,12 @@ function renderEmail({
   actionUrl = '',
   actionLabel = '',
   footnote = '',
-  note = ''
+  note = '',
+  contactEmail = process.env.SUPPORT_EMAIL || '',
+  legalName = process.env.EMAIL_LEGAL_NAME || '',
+  postalAddress = process.env.EMAIL_POSTAL_ADDRESS || '',
+  preferencesUrl = '',
+  unsubscribeUrl = ''
 } = {}) {
   const copy = copyFor(language);
   const dir = copy.dir;
@@ -176,10 +211,10 @@ function renderEmail({
   const sections = [];
 
   if (title) {
-    sections.push(`<h1 style="margin:26px 0 0;font-family:${font};font-size:23px;line-height:1.35;font-weight:700;color:${PALETTE.ink};letter-spacing:-0.2px">${escapeHtml(title)}</h1>`);
+    sections.push(`<h1 class="email-title" style="margin:26px 0 0;font-family:${font};font-size:23px;line-height:1.35;font-weight:700;color:${PALETTE.ink};letter-spacing:-0.2px">${escapeHtml(title)}</h1>`);
   }
   if (intro) {
-    sections.push(`<p style="margin:12px 0 0;font-family:${font};font-size:15px;line-height:1.7;color:${PALETTE.body}">${escapeHtml(intro)}</p>`);
+    sections.push(`<p class="email-copy" style="margin:12px 0 0;font-family:${font};font-size:15px;line-height:1.7;color:${PALETTE.body}">${escapeHtml(intro)}</p>`);
   }
   if (code) {
     sections.push(codeBlock({ code, label: codeLabel || copy.codeLabel, font, dir }));
@@ -197,15 +232,15 @@ function renderEmail({
   if (note) {
     sections.push(noteBlock({ note, font, dir }));
   }
-  sections.push(`<p style="margin:26px 0 0;font-family:${font};font-size:14px;line-height:1.6;color:${PALETTE.body}">${escapeHtml(copy.signoff)}</p>`);
+  sections.push(`<p class="email-copy" style="margin:26px 0 0;font-family:${font};font-size:14px;line-height:1.6;color:${PALETTE.body}">${escapeHtml(copy.signoff)}</p>`);
 
   return `<!DOCTYPE html>
 <html lang="${copy.lang}" dir="${dir}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light only">
-<meta name="supported-color-schemes" content="light only">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
 <title>${escapeHtml(title || copy.brand)}</title>
 <style>
   @media only screen and (max-width:620px) {
@@ -216,17 +251,27 @@ function renderEmail({
     .email-code { font-size:27px !important; letter-spacing:5px !important; }
     .email-btn { display:block !important; padding:15px 20px !important; }
   }
+  @media (prefers-color-scheme: dark) {
+    .email-body { background:#0f1a16 !important; }
+    .email-card { background:#16241f !important; border-color:#2a3d35 !important; }
+    .email-title { color:#eef5f1 !important; }
+    .email-copy { color:#c9d8d1 !important; }
+    .email-muted { color:#9fb3aa !important; }
+    .email-link { color:#5fd3a1 !important; }
+    .email-value { color:#eef5f1 !important; }
+    .email-table { border-color:#2a3d35 !important; }
+  }
 </style>
 </head>
-<body style="margin:0;padding:0;background:${PALETTE.page};-webkit-font-smoothing:antialiased">
+<body class="email-body" style="margin:0;padding:0;background:${PALETTE.page};-webkit-font-smoothing:antialiased">
 <div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;color:transparent">${escapeHtml(preheader)}&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${PALETTE.page}">
 <tr><td class="email-wrap" align="center" style="padding:36px 16px">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background:${PALETTE.card};border:1px solid ${PALETTE.border};border-radius:16px;overflow:hidden">
+<table class="email-card" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background:${PALETTE.card};border:1px solid ${PALETTE.border};border-radius:16px;overflow:hidden">
 <tr><td style="height:4px;background:${PALETTE.brand};font-size:0;line-height:0">&nbsp;</td></tr>
 <tr><td class="email-card-head" style="padding:30px 34px 0">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="44" valign="middle" style="width:44px"><div style="width:44px;height:44px;border-radius:13px;background:${PALETTE.brand};color:#ffffff;font-family:${font};font-size:16px;line-height:44px;font-weight:700;text-align:center">${escapeHtml(copy.monogram)}</div></td>
+<td width="44" valign="middle" style="width:44px">${process.env.EMAIL_LOGO_URL ? `<img src="${escapeHtml(process.env.EMAIL_LOGO_URL)}" width="44" height="44" alt="${escapeHtml(copy.brand)}" style="display:block;width:44px;height:44px;border-radius:13px;object-fit:cover">` : `<div style="width:44px;height:44px;border-radius:13px;background:${PALETTE.brand};color:#ffffff;font-family:${font};font-size:16px;line-height:44px;font-weight:700;text-align:center">${escapeHtml(copy.monogram)}</div>`}</td>
 <td valign="middle" style="${gapSide}:12px"><div style="font-family:${font};font-size:16px;line-height:1.35;font-weight:700;color:${PALETTE.ink}">${escapeHtml(copy.brand)}</div><div style="margin-top:2px;font-family:${font};font-size:12px;line-height:1.4;color:${PALETTE.muted}">${escapeHtml(copy.tagline)}</div></td>
 </tr></table>
 </td></tr>
@@ -234,10 +279,11 @@ function renderEmail({
 ${sections.join('\n')}
 </td></tr>
 <tr><td class="email-card-foot" style="padding:20px 34px 24px;background:${PALETTE.soft};border-top:1px solid ${PALETTE.border};text-align:${align}">
-<p style="margin:0;font-family:${font};font-size:12px;line-height:1.65;color:${PALETTE.muted}">${escapeHtml(copy.footerNote)}</p>
+<p class="email-muted" style="margin:0;font-family:${font};font-size:12px;line-height:1.65;color:${PALETTE.muted}">${escapeHtml(copy.footerNote)}</p>
+${footerBlock({ copy, font, align, contactEmail, legalName, postalAddress, preferencesUrl, unsubscribeUrl })}
 </td></tr>
 </table>
-<p style="margin:18px 0 0;font-family:${font};font-size:11px;line-height:1.6;color:${PALETTE.muted}">© ${new Date().getFullYear()} ${escapeHtml(copy.brand)}</p>
+<p class="email-muted" style="margin:18px 0 0;font-family:${font};font-size:11px;line-height:1.6;color:${PALETTE.muted}">© ${new Date().getFullYear()} ${escapeHtml(copy.brand)}</p>
 </td></tr>
 </table>
 </body>
@@ -258,7 +304,12 @@ function renderEmailText({
   actionUrl = '',
   actionLabel = '',
   footnote = '',
-  note = ''
+  note = '',
+  contactEmail = process.env.SUPPORT_EMAIL || '',
+  legalName = process.env.EMAIL_LEGAL_NAME || '',
+  postalAddress = process.env.EMAIL_POSTAL_ADDRESS || '',
+  preferencesUrl = '',
+  unsubscribeUrl = ''
 } = {}) {
   const copy = copyFor(language);
   const sections = [`${copy.brand}\n${copy.tagline}`];
@@ -271,6 +322,12 @@ function renderEmailText({
   if (footnote) sections.push(footnote);
   if (note) sections.push(note);
   sections.push(copy.signoff);
+  if (legalName || postalAddress) sections.push([legalName, postalAddress].filter(Boolean).join(' · '));
+  if (contactEmail) sections.push(`${copy.contact} ${contactEmail}`);
+  const footerLinks = [];
+  if (preferencesUrl) footerLinks.push(copy.manageEmails);
+  if (unsubscribeUrl) footerLinks.push(copy.unsubscribe);
+  if (footerLinks.length) sections.push(footerLinks.join(' · '));
   sections.push(`${copy.footerNote}\n© ${new Date().getFullYear()} ${copy.brand}`);
 
   return sections.join('\n\n');
@@ -301,19 +358,19 @@ function textToEmailHtml(text, language = 'fr') {
       const rows = lines.map((line) => {
         const separator = line.indexOf(':');
         return `<tr>
-<td style="padding:7px 0;font-family:${FONT};font-size:13px;line-height:1.5;color:${PALETTE.muted};vertical-align:top;white-space:nowrap">${escapeHtml(line.slice(0, separator).trim())}</td>
-<td style="padding:7px 0;${valueGap};font-family:${FONT};font-size:14px;line-height:1.5;font-weight:600;color:${PALETTE.ink};text-align:${align}">${escapeHtml(line.slice(separator + 1).trim())}</td>
+<td class="email-muted" style="padding:7px 0;font-family:${FONT};font-size:13px;line-height:1.5;color:${PALETTE.muted};vertical-align:top;white-space:nowrap">${escapeHtml(line.slice(0, separator).trim())}</td>
+<td class="email-value" style="padding:7px 0;${valueGap};font-family:${FONT};font-size:14px;line-height:1.5;font-weight:600;color:${PALETTE.ink};text-align:${align}">${escapeHtml(line.slice(separator + 1).trim())}</td>
 </tr>`;
       }).join('\n');
-      return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0 4px;border-top:1px solid ${PALETTE.border};border-bottom:1px solid ${PALETTE.border}">${rows}</table>`;
+      return `<table class="email-table" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0 4px;border-top:1px solid ${PALETTE.border};border-bottom:1px solid ${PALETTE.border}">${rows}</table>`;
     }
     if (lines.every((line) => /^[-•*]\s+/.test(line))) {
       const items = lines
         .map((line) => `<li style="margin:6px 0">${escapeHtml(line.replace(/^[-•*]\s+/, ''))}</li>`)
         .join('');
-      return `<ul style="margin:14px 0 0;padding-${dir === 'rtl' ? 'right' : 'left'}:20px;font-family:${FONT};font-size:15px;line-height:1.7;color:${PALETTE.body}">${items}</ul>`;
+      return `<ul class="email-copy" style="margin:14px 0 0;padding-${dir === 'rtl' ? 'right' : 'left'}:20px;font-family:${FONT};font-size:15px;line-height:1.7;color:${PALETTE.body}">${items}</ul>`;
     }
-    return `<p style="margin:14px 0 0;font-family:${FONT};font-size:15px;line-height:1.7;color:${PALETTE.body}">${lines.map(escapeHtml).join('<br>')}</p>`;
+    return `<p class="email-copy" style="margin:14px 0 0;font-family:${FONT};font-size:15px;line-height:1.7;color:${PALETTE.body}">${lines.map(escapeHtml).join('<br>')}</p>`;
   }).join('\n');
 }
 
