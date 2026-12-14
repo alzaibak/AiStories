@@ -1,6 +1,8 @@
 import { duplicateEmailMessages, type AuthLanguage } from './authErrors';
 import { compressImageForUpload } from './imageCompression';
-import { isSiteLanguage } from './localization';
+import { isSiteLanguage, translateText } from './localization';
+import { jsonCacheKey, OfflineUnavailableError, readCachedJson, writeCachedJson } from './offline/cache';
+import { cachePolicyFor } from './offline/policy';
 
 const IS_ADMIN_APP = import.meta.env.VITE_APP_TARGET === 'admin';
 /*
@@ -182,10 +184,18 @@ export async function request<T>(path: string, init: RequestInit = {}, bearerTok
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   const method = (init.method || 'GET').toUpperCase();
   const language = window.location.pathname.match(/^\/(ar|en|fr)(?:\/|$)/)?.[1] || 'ar';
+  const messageLanguage = isSiteLanguage(language) ? language : 'ar';
   headers.set('Accept-Language', language);
   const localizedPath = method === 'GET' && isSiteLanguage(language) && !/[?&]lang=/.test(path)
     ? `${path}${path.includes('?') ? '&' : '?'}lang=${language}`
     : path;
+  /*
+   * Offline mode: an allowlisted GET is written to IndexedDB after a successful
+   * response, and served from there when the network is gone. Writes, payments
+   * and admin routes are never cached (see offline/policy.ts).
+   */
+  const cachePolicy = method === 'GET' ? cachePolicyFor(localizedPath) : null;
+  const cacheKey = cachePolicy ? jsonCacheKey(localizedPath, cachePolicy, token) : '';
 
   try {
     const response = await fetch(apiUrl(localizedPath), {
@@ -204,10 +214,31 @@ export async function request<T>(path: string, init: RequestInit = {}, bearerTok
         dispatchSaveError: method !== 'GET'
       });
     }
+    if (cachePolicy) void writeCachedJson(cacheKey, body, cachePolicy);
     return body as T;
   } catch (error) {
-    if (controller.signal.aborted && !init.signal?.aborted) {
-      throw new Error('La demande prend plus de temps que prévu. Vérifiez votre connexion et réessayez dans un instant.');
+    const abortedByCaller = Boolean(init.signal?.aborted);
+    if (!abortedByCaller) {
+      const timedOut = controller.signal.aborted;
+      // Only a network failure may fall back to the device copy. An API error
+      // (4xx/5xx) proves the server answered and must reach the caller as is.
+      const networkFailure = timedOut || error instanceof TypeError;
+      if (networkFailure && cachePolicy) {
+        const cached = await readCachedJson<T>(cacheKey, cachePolicy);
+        if (cached !== undefined) {
+          window.dispatchEvent(new Event('offline:cache-hit'));
+          return cached;
+        }
+      }
+      if (timedOut) {
+        throw new Error('La demande prend plus de temps que prévu. Vérifiez votre connexion et réessayez dans un instant.');
+      }
+      if (networkFailure && method === 'GET') {
+        throw new OfflineUnavailableError(translateText(
+          'لا يوجد اتصال بالإنترنت، وهذا المحتوى غير محفوظ على هذا الجهاز.',
+          messageLanguage
+        ));
+      }
     }
     throw error;
   } finally {

@@ -11,8 +11,11 @@
   "scripts": {
     "start": "node index.js",
     "dev": "nodemon index.js",
-    "migrate": "node migrate.js up",
-    "migrate:down": "node migrate.js down",
+    "migrate": "npm run db:backup && node migrate.js up",
+    "migrate:down": "npm run db:backup && node migrate.js down",
+    "db:backup": "node ../scripts/backup-all.cjs --db-only",
+    "db:backup:all": "node ../scripts/backup-all.cjs",
+    "db:backup:status": "node ../scripts/backup-status.cjs",
     "seed": "node scripts/seed.js",
     "seed:admin": "node scripts/seed.js --admin-only",
     "seed:superadmin": "node scripts/seed-superadmin.js",

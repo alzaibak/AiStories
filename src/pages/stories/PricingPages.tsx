@@ -3,15 +3,20 @@ import { useState, FormEvent } from 'react';
 import { Check } from 'lucide-react';
 import { useStoryAuth } from '@/contexts/StoryAuthContext';
 import { api } from '@/lib/api';
-import { translateText as t } from '@/lib/localization';
+import { translateText as t, translateTemplate } from '@/lib/localization';
 import { useSubscriptionCheckout } from '@/hooks/useSubscriptionCheckout';
 import { useSiteLanguage } from '@/hooks/useLanguage';
+import { useOfflineStatus } from '@/hooks/useOfflineStatus';
+import { subscriptionEndLabel } from '@/lib/subscription';
+import { isNativeApp } from '@/lib/offline/runtime';
 import { SiteLayout, Link, useLocalizedNavigate, useRemote, Container, formatPrice, LoadingState, ErrorState, EmptyState, SubscriptionPlan } from './StoryPlatform';
 
 export function PricingPage() {
   const language = useSiteLanguage();
   const navigate = useLocalizedNavigate();
-  const { user } = useStoryAuth();
+  const { user, subscription } = useStoryAuth();
+  const online = useOfflineStatus();
+  const native = isNativeApp();
   const { data: plans, loading, error } = useRemote<SubscriptionPlan[]>('/plans');
   const [promoCode, setPromoCode] = useState('');
   const { checkoutPlanId: checkoutId, checkoutError, startCheckout } = useSubscriptionCheckout({
@@ -25,6 +30,14 @@ export function PricingPage() {
     <p className="text-sm font-semibold tracking-widest text-brand-ink">الاشتراكات</p>
     <h1 className="mt-3 text-3xl font-semibold text-brand-ink sm:text-4xl">اختر باقة القراءة المناسبة</h1>
     <p className="mt-3 max-w-3xl leading-8 text-ink-muted">قارن الأسعار وما تتضمنه كل باقة قبل الاشتراك. تُدار الأسعار والمزايا من لوحة الإدارة.</p>
+    {subscription && <div className="mt-6 rounded-2xl border border-line bg-brand-soft p-5">
+      <p className="font-semibold text-brand-ink">{subscription.expiresAt
+        ? translateTemplate('اشتراكك نشط حتى {date}. لا حاجة للدفع مرة أخرى.', { date: subscriptionEndLabel(subscription, language) }, language)
+        : t('اشتراكك نشط. لا حاجة للدفع مرة أخرى.', language)}</p>
+      <p className="mt-1 text-sm leading-7 text-ink-muted">{t('اشتراكك مرتبط بحسابك، فلا حاجة للدفع مرة أخرى هنا.', language)}</p>
+      <Link to="/account" className="mt-3 inline-block font-semibold text-brand-ink underline">{t('إدارة الاشتراك', language)}</Link>
+    </div>}
+    {!online && <p role="status" className="mt-5 rounded-xl bg-gold-soft px-4 py-3 text-sm font-semibold text-brand-ink">{t('أنت غير متصل بالإنترنت.', language)}</p>}
     {loading && <LoadingState />}
     {error && <div className="mt-6"><ErrorState message={error} /></div>}
     {!loading && !error && !plans?.length && <div className="mt-8"><EmptyState>لا توجد باقات منشورة حاليًا.</EmptyState></div>}
@@ -39,9 +52,13 @@ export function PricingPage() {
         <ul className="mt-3 flex-1 space-y-2 text-sm leading-7 text-ink-muted">
           {plan.features.map((feature, index) => <li key={`${index}-${feature}`} className="flex gap-2"><Check size={16} className="mt-1 shrink-0 text-brand-ink" />{feature}</li>)}
         </ul>
-        {user?.role === 'READER'
-          ? <button onClick={() => startCheckout(plan.id)} disabled={checkoutId !== null} className="mt-7 w-full rounded-full bg-brand px-5 py-3 font-semibold text-brand-on disabled:opacity-50">{t(checkoutId === plan.id ? 'جارٍ تحويلك للدفع…' : 'الاشتراك الآمن', language)}</button>
-          : <Link to="/register" className="mt-7 block w-full rounded-full bg-brand px-5 py-3 text-center font-semibold text-brand-on">{t('إنشاء حساب للاشتراك', language)}</Link>}
+        {subscription
+          ? <Link to="/account" className="mt-7 block w-full rounded-full border border-line bg-surface px-5 py-3 text-center font-semibold text-brand-ink">{t('إدارة الاشتراك', language)}</Link>
+          : user?.role === 'READER'
+            ? native
+              ? <p className="mt-7 rounded-xl bg-surface-soft px-4 py-3 text-center text-sm font-semibold leading-6 text-ink-muted">{t('الاشتراك غير متاح داخل التطبيق.', language)}</p>
+              : <button onClick={() => startCheckout(plan.id)} disabled={checkoutId !== null || !online} title={!online ? t('يتطلب الاشتراك اتصالاً بالإنترنت.', language) : undefined} className="mt-7 w-full rounded-full bg-brand px-5 py-3 font-semibold text-brand-on disabled:opacity-50">{t(!online ? 'يتطلب الاشتراك اتصالاً بالإنترنت.' : checkoutId === plan.id ? 'جارٍ تحويلك للدفع…' : 'الاشتراك الآمن', language)}</button>
+            : <Link to="/register" className="mt-7 block w-full rounded-full bg-brand px-5 py-3 text-center font-semibold text-brand-on">{t('إنشاء حساب للاشتراك', language)}</Link>}
       </article>)}
     </div>}
     {checkoutError && <div className="mt-6"><ErrorState message={checkoutError} /></div>}

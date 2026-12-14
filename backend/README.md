@@ -50,6 +50,7 @@ Avant `node --test`, `tests/support/run-tests.js` vérifie le nom, applique `seq
 - `/api/v1/admin/plans` et `/api/v1/admin/subscriptions` : gestion des formules et des états manuels; les états Stripe sont synchronisés par webhook.
 - `/api/v1/admin/store-orders` : consultation des commandes papier payées et mise à jour de la préparation, de l’expédition et du suivi.
 - `/api/v1/health` : disponibilité de l’API.
+- `/api/v1/health/backup` : fraîcheur de la dernière sauvegarde (200, ou 503 `failed`, `stale`, `missing`, `unreadable`). Voir `docs/archivage.md`.
 - `/api/v1/docs` : documentation interactive Swagger UI ; le document OpenAPI est disponible sur `/api/v1/openapi.json`.
 
 ## Données et sécurité

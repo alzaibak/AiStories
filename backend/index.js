@@ -39,8 +39,17 @@ app.set('trust proxy', require('./utils/trustProxy').resolveTrustProxy({
 
 const clientDevelopmentOrigins = ['http://localhost:8080', 'http://127.0.0.1:8080'];
 const adminDevelopmentOrigins = ['http://localhost:8081', 'http://127.0.0.1:8081'];
+/*
+ * The Android and iOS apps are not web pages: the Capacitor WebView serves the
+ * bundle from a local origin. Those two constants are fixed by the platform
+ * (androidScheme: 'https' → https://localhost, iosScheme: 'capacitor' →
+ * capacitor://localhost) and are never used by a browser. Without them the app
+ * gets a CORS error on every API call, even though the website works.
+ */
+const nativeAppOrigins = ['https://localhost', 'capacitor://localhost'];
 const clientOrigins = [...new Set([
   ...clientDevelopmentOrigins,
+  ...nativeAppOrigins,
   ...(process.env.CLIENT_URL || process.env.CLIENT_DOMAIN || '').split(',').map((origin) => origin.trim()).filter(Boolean)
 ])];
 const adminOrigins = [...new Set([
@@ -259,6 +268,18 @@ const openApiDocument = require('./openapi');
 app.get('/api/v1/openapi.json', (req, res) => res.json(openApiDocument));
 app.use('/api/v1/docs', allowSwaggerInlineAssets, swaggerUi.serve, swaggerUi.setup(openApiDocument));
 app.get('/api/v1/health', (req, res) => res.json({ status: 'ok', service: 'islamic-stories-api' }));
+
+// Fraîcheur de la dernière sauvegarde (scripts/backup-all.cjs).
+// 200 = copie récente et réussie ; 503 = failed, stale, missing ou unreadable.
+app.get('/api/v1/health/backup', (req, res) => {
+  const health = require('./services/backupHealth').readBackupHealth();
+  res.status(health.ok ? 200 : 503).json({
+    status: health.ok ? 'ok' : 'error',
+    reason: health.reason,
+    lastBackup: health.lastBackup,
+    ageHours: health.ageHours
+  });
+});
 
 // Rapports de violation CSP envoyés par le navigateur (CSP en Report-Only).
 app.use('/api/v1', require('./routes/cspReports'));

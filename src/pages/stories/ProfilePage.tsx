@@ -7,6 +7,7 @@ import {
 import { useStoryAuth } from '@/contexts/StoryAuthContext';
 import { useSiteTheme } from '@/contexts/SiteThemeContext';
 import { ApiError, api } from '@/lib/api';
+import { deliverEbook, fetchEbookBlob, getOfflineEbook, saveEbookOffline } from '@/lib/offline/ebooks';
 import { SITE_LANGUAGES, isSiteLanguage, translateText, type SiteLanguage } from '@/lib/localization';
 import { useSubscriptionCheckout } from '@/hooks/useSubscriptionCheckout';
 import {
@@ -55,6 +56,7 @@ type LibraryItem = {
   title: string;
   cover: string | null;
   format: string | null;
+  language: string | null;
   purchasedAt: string;
   expiresAt: string | null;
   isRental: boolean;
@@ -551,24 +553,31 @@ export function ProfilePage() {
     setDownloadBusy(item.bookId);
     setDownloadError(null);
     try {
+      // Already on this device: open it without spending the quota again.
+      const saved = await getOfflineEbook(item.slug, user?.id ?? null, item.language || undefined);
+      if (saved) {
+        await deliverEbook(saved.blob, `${item.slug}.pdf`, item.title);
+        return;
+      }
       const response = await api.get<{ url: string }>(item.downloadPath);
       // The server consumes the quota before returning the URL, so the local
       // counter must move now — even if the browser download itself fails.
       applyDownloadResult(item, item.downloadsRemaining === null ? null : Math.max(0, item.downloadsRemaining - 1));
       if (!response?.url) throw new Error(t('رابط التنزيل غير متاح.'));
-      if (/^https?:/i.test(response.url)) {
-        window.location.assign(response.url);
-        return;
+      let blob: Blob;
+      try {
+        blob = await fetchEbookBlob(response.url);
+      } catch (error) {
+        if (/^https?:/i.test(response.url)) { window.location.assign(response.url); return; }
+        throw error;
       }
-      const blob = await api.getBlob(response.url);
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = objectUrl;
-      link.download = `${item.slug}.pdf`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(objectUrl);
+      // Keep the purchased file on the device: offline reading, no second quota.
+      await saveEbookOffline(item.slug, blob, {
+        title: item.title,
+        ownerId: user?.id ?? null,
+        language: item.language || null
+      });
+      await deliverEbook(blob, `${item.slug}.pdf`, item.title);
     } catch (caught) {
       if (caught instanceof ApiError && caught.code === 'DOWNLOAD_LIMIT_REACHED') {
         markQuotaExhausted(item);

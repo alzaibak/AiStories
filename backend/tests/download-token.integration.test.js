@@ -723,3 +723,86 @@ test('un PDF qui disparaît à l’envoi par jeton rend le quota et ne laisse au
   assert.equal(await env.models.DownloadLog.count(), 0);
   assert.equal(await env.models.SecurityEvent.count(), 0);
 });
+
+test('isPublished=true avec status=archived refuse le lien déjà émis sans consommer le quota', async () => {
+  const env = await ready;
+  await env.truncate();
+
+  const reader = await env.createReader({ email: 'archive-jeton@exemple.test' });
+  const token = env.tokenFor(reader);
+  const book = await env.createEbook({ slug: 'livre-archive-jeton' });
+  const entitlement = await env.createEntitlement(reader.id, book.id, {
+    downloadCount: 0,
+    downloadLimit: 1
+  });
+
+  // Le lien est émis quand la fiche est encore publiée.
+  const issued = await env.request('POST', '/books/livre-archive-jeton/download-token', { token });
+  assert.equal(issued.status, 201, JSON.stringify(issued.data));
+  const downloadToken = issued.data.url.slice(issued.data.url.lastIndexOf('/') + 1);
+
+  // La fiche est archivée après l'émission, isPublished restant à true.
+  await book.update({ status: 'archived', isPublished: true });
+  await book.reload();
+  assert.equal(book.status, 'archived');
+  assert.equal(book.isPublished, true);
+
+  const refused = await env.request('GET', `/downloads/${downloadToken}`);
+  assert.equal(refused.status, 404);
+  assert.deepEqual(refused.data, { message: 'Fichier introuvable.' });
+  assert.equal(refused.headers['content-disposition'], undefined);
+
+  // Refus avant toute consommation : le lien reste utilisable, le droit intact,
+  // aucun journal de téléchargement et aucune alerte de sécurité.
+  const stored = await env.models.DownloadToken.findOne();
+  assert.equal(stored.usedAt, null);
+  assert.equal((await env.models.Entitlement.findByPk(entitlement.id)).downloadCount, 0);
+  assert.equal(await env.models.DownloadLog.count(), 0);
+  assert.equal(await env.models.SecurityEvent.count(), 0);
+
+  // Même au quota épuisé, une fiche archivée reste un 404 : le lien ne peut pas
+  // redevenir valide tant que la fiche est fermée.
+  await entitlement.update({ downloadCount: 1 });
+  const exhaustedWhileArchived = await env.request('GET', `/downloads/${downloadToken}`);
+  assert.equal(exhaustedWhileArchived.status, 404);
+  assert.deepEqual(exhaustedWhileArchived.data, { message: 'Fichier introuvable.' });
+  await entitlement.update({ downloadCount: 0 });
+
+  // Contrôle positif : le même lien sert le PDF dès que la fiche est rouverte.
+  await book.update({ status: 'published' });
+  const served = await env.request('GET', `/downloads/${downloadToken}`);
+  assert.equal(served.status, 200);
+  assert.match(String(served.headers['content-type']), /application\/pdf/);
+  assert.ok((await env.models.DownloadToken.findByPk(stored.id)).usedAt instanceof Date);
+  assert.equal((await env.models.Entitlement.findByPk(entitlement.id)).downloadCount, 1);
+  assert.equal(await env.models.DownloadLog.count(), 1);
+});
+
+test('isPublished=true avec status=draft reste servi par un lien de téléchargement', async () => {
+  const env = await ready;
+  await env.truncate();
+
+  const reader = await env.createReader({ email: 'brouillon-jeton@exemple.test' });
+  const token = env.tokenFor(reader);
+  const book = await env.createEbook({
+    slug: 'livre-brouillon-jeton',
+    status: 'draft',
+    isPublished: true
+  });
+  await book.reload();
+  assert.equal(book.status, 'draft');
+  assert.equal(book.isPublished, true);
+  const entitlement = await env.createEntitlement(reader.id, book.id, {
+    downloadCount: 0,
+    downloadLimit: 1
+  });
+
+  const issued = await env.request('POST', '/books/livre-brouillon-jeton/download-token', { token });
+  assert.equal(issued.status, 201, JSON.stringify(issued.data));
+  const downloadToken = issued.data.url.slice(issued.data.url.lastIndexOf('/') + 1);
+
+  const served = await env.request('GET', `/downloads/${downloadToken}`);
+  assert.equal(served.status, 200);
+  assert.match(String(served.headers['content-type']), /application\/pdf/);
+  assert.equal((await env.models.Entitlement.findByPk(entitlement.id)).downloadCount, 1);
+});

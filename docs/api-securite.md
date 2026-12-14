@@ -173,7 +173,12 @@ contrôle de possession vérifié dans le handler ; `compte (détecté)` = dédu
 | `GET /api/v1/me/orders/{param}/returns/eligibility` | JWT | READER | compte (lu) | — | global |
 | `GET /api/v1/me/library` | JWT | READER | compte (lu) | — | global |
 | `GET /api/v1/me/orders` | JWT | READER | compte (lu) | — | global |
-| `GET /api/v1/downloads/{param}` | non | — | public | — | 30/min (préfixe) |
+| `GET /api/v1/downloads/{param}` | non | — | jeton opaque à usage unique ; livre visible (non archivé, publié) | — | 30/min (préfixe) |
+
+Un lien `GET /api/v1/downloads/{param}` n'est accepté que si le livre reste visible : non archivé et publié
+(`status: "published"` ou `isPublished: true`). Un lien valide pour une fiche archivée répond `404` avant
+toute consommation du jeton ou du quota, même s'il a été émis avant l'archivage. Un lien invalide, expiré
+ou révoqué répond `403` avant la lecture du livre.
 
 ### Retours (8 routes)
 
@@ -603,8 +608,8 @@ requête. Effort : 0,5 j ; risque : faible.
 - **API1 (BOLA)** : panier, bibliothèque, retours (`userId`), commandes (`loadOrderForUser`), sessions de
   paiement, dons et abonnements (`userId`), achats mystery box, tentatives de quiz
   (`userId + quizId`), certificats (`userId`), médias (`canAccessMedia`), progression de lecture
-  (`req.user.id`), équipes (`/teams/me`), téléchargements (jeton opaque + quota). Les deux routes signalées
-  par l'heuristique (`GET /media-assets/:id/url`, `/file`) sont bien contrôlées.
+  (`req.user.id`), équipes (`/teams/me`), téléchargements (jeton opaque + quota + visibilité du livre).
+  Les deux routes signalées par l'heuristique (`GET /media-assets/:id/url`, `/file`) sont bien contrôlées.
 - **API5 (BFLA)** : 100 % des routes `/admin/*` portent `allowRoles`, `SUPER_ADMIN ⊆ ADMIN` est géré, les
   approbations de comptes admin sont réservées à `SUPER_ADMIN`, et le contrôle d'accès est refait **à
   chaque requête** (relecture de l'utilisateur : statut, rôle, `tokenVersion`, `mustChangePassword`).

@@ -26,7 +26,7 @@ export default defineConfig({
   projects: [
     {
       name: 'public',
-      testMatch: /(setup|public|auth|reader|mobile|discovery|crosscheck)\.spec\.ts/,
+      testMatch: /(setup|public|auth|reader|mobile|discovery|crosscheck|native-donation)\.spec\.ts/,
       use: { baseURL: 'http://127.0.0.1:5173' }
     },
     {

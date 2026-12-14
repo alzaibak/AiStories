@@ -6,6 +6,8 @@ import { useStoryAuth } from '@/contexts/StoryAuthContext';
 import { ApiError, api } from '@/lib/api';
 import { translateText as t } from '@/lib/localization';
 import { useSiteLanguage } from '@/hooks/useLanguage';
+import { deliverEbook, fetchEbookBlob, getOfflineEbook, hasOfflineEbook, saveEbookOffline } from '@/lib/offline/ebooks';
+import { isNativeApp } from '@/lib/offline/runtime';
 import { SiteLayout, Link, useLocalizedNavigate, BookFormat, BookSummary, bookFormats, bookLanguageLabel, useRemote, Container, BookCard, formatPrice, LoadingState, BookGridSkeleton, ErrorState, EmptyState, readPreferredShippingCountry, storePreferredShippingCountry, readGuestCart, writeGuestCart, countryLabel } from './StoryPlatform';
 
 export function BooksPage() {
@@ -37,6 +39,7 @@ export function BookDetailPage() {
   const [checkingAccess, setCheckingAccess] = useState(false);
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [offlineReady, setOfflineReady] = useState(false);
   // PDF version the reader is buying: the site language when it exists, else the first available.
   const [languageChoice, setLanguageChoice] = useState<string>('');
   const [entitlementLanguage, setEntitlementLanguage] = useState<string | null>(null);
@@ -111,6 +114,14 @@ export function BookDetailPage() {
       : (available.includes(language) ? language : available[0])));
   }, [bookLanguagesKey, language]);
 
+  // A purchased PDF already saved on this phone stays readable offline.
+  useEffect(() => {
+    if (!book?.slug) { setOfflineReady(false); return; }
+    let active = true;
+    void hasOfflineEbook(book.slug, user?.id ?? null).then((saved) => { if (active) setOfflineReady(saved); });
+    return () => { active = false; };
+  }, [book?.slug, user?.id]);
+
   useEffect(() => {
     if (!book || !hasDigital || !user) {
       setCanDownload(false);
@@ -135,23 +146,43 @@ export function BookDetailPage() {
     return () => { active = false; };
   }, [book, user, hasDigital]);
 
+  async function openOfflineCopy() {
+    if (!book) return;
+    const saved = await getOfflineEbook(book.slug, user?.id ?? null, entitlementLanguage || undefined);
+    if (!saved) { setOfflineReady(false); return; }
+    await deliverEbook(saved.blob, `${book.slug}.pdf`, book.title);
+  }
+
   async function downloadEbook() {
     if (!book) return;
     setDownloadBusy(true);
     setDownloadError(null);
     try {
-      const result = await api.get<{ url: string; requiresAuth?: boolean }>(`/books/${encodeURIComponent(book.slug)}/download`);
-      if (result.requiresAuth) {
-        const file = await api.getBlob(result.url);
-        const objectUrl = URL.createObjectURL(file);
-        const anchor = document.createElement('a');
-        anchor.href = objectUrl;
-        anchor.download = `${book.slug}.pdf`;
-        anchor.click();
-        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-      } else {
-        window.location.assign(result.url);
+      // Already saved on this device: open it without spending the quota again.
+      const saved = await getOfflineEbook(book.slug, user?.id ?? null, entitlementLanguage || undefined);
+      if (saved) {
+        await deliverEbook(saved.blob, `${book.slug}.pdf`, book.title);
+        setOfflineReady(true);
+        setDownloaded(true);
+        return;
       }
+      const result = await api.get<{ url: string; requiresAuth?: boolean }>(`/books/${encodeURIComponent(book.slug)}/download`);
+      let file: Blob;
+      try {
+        file = await fetchEbookBlob(result.url);
+      } catch (error) {
+        // A signed external URL can refuse a cross-origin fetch: open it in the
+        // system browser rather than failing the download.
+        if (/^https?:/i.test(result.url)) { window.location.assign(result.url); return; }
+        throw error;
+      }
+      const stored = await saveEbookOffline(book.slug, file, {
+        title: book.title,
+        ownerId: user?.id ?? null,
+        language: entitlementLanguage || null
+      });
+      setOfflineReady(stored);
+      await deliverEbook(file, `${book.slug}.pdf`, book.title);
       // The purchase is spent: the button disappears everywhere right away.
       setCanDownload(false);
       setDownloaded(true);
@@ -164,6 +195,11 @@ export function BookDetailPage() {
 
   async function addToCart() {
     if (!book || unavailable) return;
+    // Store rule: a native app must not sell digital content through Stripe.
+    if (isNativeApp()) {
+      setCheckoutError('الشراء غير متاح داخل التطبيق.');
+      return;
+    }
     if (!user) {
       const lines = readGuestCart();
       const lineLanguage = purchaseFormat === 'ebook' ? (languageChoice || bookLanguages[0]) : undefined;
@@ -308,14 +344,20 @@ export function BookDetailPage() {
         {checkoutError && <div className="mt-5"><ErrorState message={checkoutError} /></div>}
         {cartNotice && <p role="status" className="mt-5 rounded-xl bg-brand-soft p-3 text-sm font-semibold text-brand-ink">{cartNotice} <Link to="/cart" className="underline">عرض السلة</Link></p>}
         {downloadError && <div className="mt-5"><ErrorState message={downloadError} /></div>}
+        {hasDigital && offlineReady && !downloaded && !canDownload && <div className="mt-6 rounded-2xl border border-line bg-brand-soft p-5">
+          <p className="flex items-center justify-center gap-2 text-center text-sm font-semibold text-brand-ink"><Check size={16} aria-hidden="true" /> {t('متاح للقراءة دون اتصال', language)}</p>
+          <button type="button" onClick={() => void openOfflineCopy()} className="mx-auto mt-3 flex items-center gap-2 rounded-full border border-line bg-surface px-4 py-2 text-sm font-semibold text-brand-ink">{t('فتح النسخة المحفوظة', language)}</button>
+        </div>}
         {hasDigital && canDownload ? <div className="mt-6 space-y-2">
           <button type="button" onClick={downloadEbook} disabled={downloadBusy || checkingAccess} className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-brand px-5 py-3 font-semibold text-brand-on disabled:opacity-50"><BookOpen size={17} /> {t(downloadBusy ? 'جارٍ تجهيز التنزيل…' : 'تنزيل الكتاب الإلكتروني', language)}</button>
+          {offlineReady && <p className="flex items-center justify-center gap-1 text-xs font-semibold text-brand-ink"><Check size={14} aria-hidden="true" /> {t('متاح للقراءة دون اتصال', language)}</p>}
           {entitlementLanguage && <p className="text-center text-xs font-semibold text-ink-muted">{t('نسخة PDF:', language)} {bookLanguageLabel(entitlementLanguage)}</p>}
         </div> :
         <>
         {hasDigital && downloaded && <div className="mt-6 rounded-2xl border border-line bg-surface p-5">
           <p className="flex items-center justify-center gap-2 text-center text-sm font-semibold text-brand-ink"><Check size={16} aria-hidden="true" /> {t('لقد نزّلت هذا الكتاب بالفعل. لا يُسمح بتنزيله مرة أخرى.', language)}</p>
           <p className="mt-2 text-center text-xs leading-6 text-ink-muted">{t('يمكنك شراء الكتاب مرة أخرى لتحصل على تنزيل جديد، باللغة التي تختارها.', language)}</p>
+          {offlineReady && <button type="button" onClick={() => void openOfflineCopy()} className="mx-auto mt-3 flex items-center gap-2 rounded-full border border-line px-4 py-2 text-sm font-semibold text-brand-ink"><Check size={15} aria-hidden="true" /> {t('فتح النسخة المحفوظة', language)}</button>}
         </div>}
         <div className="mt-6 space-y-4 rounded-2xl border border-line bg-surface p-5">
           {purchaseFormat === 'print' && book.stockQuantity !== null && book.stockQuantity !== undefined && book.stockQuantity > 0 && <label className="block text-sm font-semibold text-ink">الكمية<select value={quantity} onChange={(event) => setQuantity(Number(event.target.value))} className="mt-2 w-full rounded-xl border border-line px-3 py-2.5">{Array.from({ length: Math.min(book.stockQuantity, 10) }, (_, index) => index + 1).map((count) => <option key={count} value={count}>{count}</option>)}</select></label>}

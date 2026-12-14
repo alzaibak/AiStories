@@ -1,5 +1,6 @@
 const crypto = require('crypto');
-const { DownloadToken, Entitlement, sequelize } = require('../models');
+const { DownloadToken, Entitlement, Book, sequelize } = require('../models');
+const { isPubliclyVisible } = require('./bookAvailability');
 
 const TOKEN_TTL_SECONDS = 300;
 
@@ -50,6 +51,14 @@ async function consumeDownloadToken(token, userId = null) {
       await transaction.rollback();
       return null;
     }
+    // La fiche peut être archivée entre la lecture (`peekDownloadToken`) et la
+    // consommation : le verrou sur le livre empêche cet archivage de passer
+    // pendant le débit, et le refus ne consomme rien.
+    const book = await Book.findByPk(record.bookId, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!isPubliclyVisible(book)) {
+      await transaction.rollback();
+      return { unavailable: true };
+    }
     const limit = entitlement.downloadLimit;
     const used = Number(entitlement.downloadCount) || 0;
     if (limit !== null && limit !== undefined && used >= Number(limit)) {
@@ -88,7 +97,7 @@ async function peekDownloadToken(token, userId = null) {
   const limit = entitlement.downloadLimit;
   const used = Number(entitlement.downloadCount) || 0;
   if (limit !== null && limit !== undefined && used >= Number(limit)) {
-    return { exhausted: true, entitlement };
+    return { exhausted: true, entitlement, bookId: record.bookId, userId: record.userId };
   }
   return { entitlement, bookId: record.bookId, userId: record.userId };
 }

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">حكايات إسلامية</string>
+    <string name="title_activity_main">حكايات إسلامية</string>
+    <string name="package_name">fr.dipahnt.hikayat</string>
+    <string name="custom_url_scheme">fr.dipahnt.hikayat</string>
+</resources>

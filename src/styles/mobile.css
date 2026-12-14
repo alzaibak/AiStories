@@ -1,0 +1,35 @@
+/*
+ * Mobile-only chrome. Everything here is scoped to `html.native-app` (added by
+ * initMobileShell), so the website is unchanged.
+ */
+
+html.native-app,
+body.native-app {
+  /* A native shell must not bounce like a web page. */
+  overscroll-behavior-y: none;
+}
+
+body.native-app {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Keep content clear of the notch, the status bar and the home indicator. */
+body.native-app .site-root {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Taps respond immediately; reading text stays selectable. */
+body.native-app button,
+body.native-app a,
+body.native-app input,
+body.native-app select,
+body.native-app textarea {
+  touch-action: manipulation;
+}
+
+/* The reader is the main surface on a phone: give it the full width and let it
+   scroll under the safe areas without a double scrollbar. */
+body.native-app[data-reader-focus='true'] {
+  overscroll-behavior-y: none;
+}

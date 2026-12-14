@@ -38,3 +38,16 @@ backend/.tmp-crack.cjs
 .tmp-*
 # PID local du serveur de mesure (backend/scripts/perf), jamais versionné.
 server-measure.pid
+
+# Signature Android : la clé et ses mots de passe ne vont jamais dans Git.
+android/keystore.properties
+*.keystore
+*.jks
+
+# Artefacts natifs générés localement.
+android/.gradle/
+android/local.properties
+android/app/build/
+ios/App/Pods/
+ios/App/build/
+ios/App/DerivedData/

@@ -8,6 +8,7 @@ import { localizeAuthError } from '@/lib/authErrors';
 import { useSiteTheme } from '@/contexts/SiteThemeContext';
 import { BrandMark } from '@/components/ui/BrandMark';
 import { NotificationBell } from '@/components/NotificationBell';
+import { OfflineBanner } from '@/components/OfflineBanner';
 import { buttonClasses } from '@/components/ui/Button';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { MysteryBoxBar, MysteryBoxCard, formatMoney as formatBoxPrice } from '@/components/mystery-box/MysteryBoxCard';
@@ -15,6 +16,7 @@ import { MysteryBoxBar, MysteryBoxCard, formatMoney as formatBoxPrice } from '@/
 import type { DonationCheckoutRequest } from '@/components/donations/DonationCheckoutDialog';
 import { useMysteryBox } from '@/hooks/useMysteryBox';
 import { useSiteLanguage } from '@/hooks/useLanguage';
+import { warmOfflineCache } from '@/lib/offline/warmup';
 
 const planLanguages: Array<{ code: SiteLanguage; label: string }> = [
   { code: 'ar', label: 'العربية' },
@@ -814,6 +816,8 @@ export function SiteShell({ children }: { children: ReactNode }) {
   const path = location.pathname.replace(/^\/(fr|en|ar)(?=\/|$)/, '') || '/';
   // Reader, checkout and admin surfaces stay quiet.
   const quietSurface = /\/(read\/|checkout|admin|login|register)/.test(path) || path.startsWith('/mystery-box');
+  // One catalogue preload per day and per language, inside the native app only.
+  useEffect(() => { void warmOfflineCache(language); }, [language]);
   return (
     <div className="site-root">
       <a
@@ -824,6 +828,8 @@ export function SiteShell({ children }: { children: ReactNode }) {
       </a>
       {layoutMysteryBox && !quietSurface && <MysteryBoxBar box={layoutMysteryBox} language={language} />}
       <Header />
+      {/* Offline reading: a quiet strip, never a blocking screen. */}
+      <OfflineBanner />
       {layoutMysteryBox && path === '/cart' && <CartMysteryBoxSuggestion box={layoutMysteryBox} language={language} />}
       <div id="main-content">{children}</div>
       <Footer />

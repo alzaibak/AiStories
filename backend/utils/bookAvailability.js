@@ -40,6 +40,17 @@ function printInStock(book) {
   return book?.stockQuantity === null || book?.stockQuantity === undefined || Number(book.stockQuantity) > 0;
 }
 
+/**
+ * Une fiche est visible au catalogue quand elle n'est pas archivée et qu'elle
+ * est publiée, par son statut ou par son drapeau `isPublished`. Les routes qui
+ * servent un fichier et les requêtes de catalogue doivent appliquer la même
+ * règle : un brouillon publié reste visible, une archive jamais.
+ */
+function isPubliclyVisible(book) {
+  if (!book) return false;
+  return book.status !== 'archived' && (book.status === 'published' || book.isPublished === true);
+}
+
 /** Formats a reader can actually buy right now, in display order. */
 function offeredFormats(book) {
   const mode = availabilityModeOf(book);
@@ -125,6 +136,7 @@ module.exports = {
   baseFormatFor,
   hasPdfFiles,
   hasDigitalFormat,
+  isPubliclyVisible,
   offeredFormats,
   priceForFormat,
   resolvePurchaseFormat,

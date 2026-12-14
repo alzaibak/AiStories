@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Check, ChevronLeft, Gift, Lock, ShieldCheck, ShoppingBag, Sparkles, Truck, Zap } from 'lucide-react';
 import { ApiError, api } from '@/lib/api';
+import { isNativeApp } from '@/lib/offline/runtime';
 import { useStoryAuth } from '@/contexts/StoryAuthContext';
 import {
   MysteryBoxArt,
@@ -212,6 +213,10 @@ export function MysteryBoxPage() {
     }
     if (!consent) {
       setConsentError(text.consent);
+      return;
+    }
+    if (isNativeApp()) {
+      setBuyError('الشراء غير متاح داخل التطبيق.');
       return;
     }
     setBuying(true);

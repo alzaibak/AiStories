@@ -1,5 +1,6 @@
 # حكايات إسلامية
 admin dashborad (npm run dev:admin)
+Application Android et iOS (Capacitor, lecture hors ligne) : voir [README-MOBILE.md](./README-MOBILE.md).
 Plateforme de récits islamiques disponible en français, anglais et arabe. Elle propose des histoires sourcées, une lecture par épisodes, des quiz et une bibliothèque de livres pour toute la famille.
 
 ## Architecture

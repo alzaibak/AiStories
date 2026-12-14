@@ -45,6 +45,9 @@ function operation(summary, { publicAccess = false, body = false, ids = [], para
 
 const paths = {
   '/health': { get: operation('Vérifier la disponibilité de l’API', { publicAccess: true }) },
+  '/health/backup': {
+    get: operation('Vérifier la fraîcheur de la dernière sauvegarde', { publicAccess: true })
+  },
   '/plans': { get: operation('Lister les formules actives traduites dans la langue demandée', { publicAccess: true }) },
   '/payments/webhook': {
     post: operation('Traiter un webhook Stripe signé', { publicAccess: true })

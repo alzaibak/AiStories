@@ -10,14 +10,14 @@
 
 ## Route matrix
 
-Legend: **R** reader token, **A** admin token, **P** public, **W** Stripe signature. “Strict schema” means unknown fields are rejected.
+Legend: **R** reader token, **A** admin token, **P** public, **W** Stripe signature, **token** opaque one-time download link. “Strict schema” means unknown fields are rejected.
 
 | Method | Path | Auth | Ownership / role | Validated fields | Limit |
 |---|---|---|---|---|---|
 | GET | `/api/v1/books` | P | published only | `lang`, `limit` | global |
 | GET | `/api/v1/books/:slug` | P | published only | slug | global |
 | POST | `/api/v1/books/:slug/download-token` | R | active entitlement for that book; quota | slug | downloads 30/min |
-| GET | `/api/v1/downloads/:token` | token | one-time hashed token, owner entitlement, expiry, quota | token | downloads 30/min |
+| GET | `/api/v1/downloads/:token` | token | one-time hashed token, owner entitlement, expiry, quota, visible book (not archived, published) | token | downloads 30/min |
 | GET | `/api/v1/cart` | R | own cart | — | cart 60/min |
 | POST | `/api/v1/cart/items` | R | own cart; ebook ownership/stock rules | strict `bookId`, `quantity` | cart 60/min |
 | PATCH | `/api/v1/cart/items/:bookId` | R | own cart; ebook quantity 1; stock | strict `quantity` | cart 60/min |
@@ -62,6 +62,8 @@ Legend: **R** reader token, **A** admin token, **P** public, **W** Stripe signat
 | POST | `/api/v1/admin/content/books/:id/publish` | A | checklist: Arabic title, ebook PDF, unique slug | integer id | global |
 | POST | `/api/v1/admin/content/images` | A | MIME/size/dimensions checked server-side | multipart | global |
 
+A download link is accepted only while its book stays visible: the book must not be archived and must be published, by status `published` or by `isPublished=true`. A valid link for an archived book answers `404` before the token is consumed or the quota debited, so a link issued earlier stops working. An invalid, expired or revoked link still answers `403` first.
+
 All other routes retain their existing authentication/authorization middleware; the route inventory test asserts that every documented operation is mounted and that private operations require a token.
 
 ## Tamper tests
@@ -77,7 +79,7 @@ Automated (`backend/tests/paymentsOrdersDonations.test.js` and existing suite):
 7. Order state machine: paying from `pending_payment` is allowed; `fulfilled` from `pending_payment`, second refund, or backwards fulfilment is refused.
 8. Stripe amount/currency mismatch → `amount_mismatch`, no entitlement, SecurityEvent and admin alert.
 9. Forged webhook signature → 400 before JSON parsing; replayed event id → idempotent no-op.
-10. Download token reused/expired/other account → 403; no entitlement → 403; download limit → 409.
+10. Download token reused/expired/other account → 403; no entitlement → 403; download limit → 409; archived book → 404, token and quota untouched.
 11. Read another reader’s order/download/donation/cart id → 404, never data.
 12. Non-admin token on an admin route → 403; no token → 401.
 13. Manual donation with a missing/invalid campaign or currency mismatch → 404/422.

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ApiError, api } from '@/lib/api';
 import { translateText, type SiteLanguage } from '@/lib/localization';
+import { isNativeApp } from '@/lib/offline/runtime';
 
 type Options = {
   language: SiteLanguage;
@@ -23,6 +24,17 @@ export function useSubscriptionCheckout({ language, isReader, onRequireLogin, pr
   async function startCheckout(planId: number) {
     if (!isReader) {
       onRequireLogin();
+      return;
+    }
+    /*
+     * Apple (3.1.1) and Google (Play Payments) require their own billing for a
+     * digital subscription sold inside the app. Opening the Stripe page in the
+     * WebView would both break the flow and fail review, so the native shell
+     * never starts a checkout. The reader can still sign in and use a plan
+     * bought outside the app.
+     */
+    if (isNativeApp()) {
+      setCheckoutError(translateText('الاشتراك غير متاح داخل التطبيق. يمكنك إدارة اشتراكك من حسابك.', language));
       return;
     }
     setCheckoutPlanId(planId);

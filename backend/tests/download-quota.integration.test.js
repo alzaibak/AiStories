@@ -677,3 +677,129 @@ test('un PDF disparu entre la vérification et l’envoi répond un 404 propre, 
   assert.equal(served.headers['content-type'], 'application/pdf');
   assert.equal((await env.models.Entitlement.findByPk(demoEntitlement.id)).downloadCount, 1);
 });
+
+test('isPublished=true avec status=draft reste téléchargeable via /local-download et /sample-download', async () => {
+  const env = await ready;
+  await env.truncate();
+
+  const reader = await env.createReader({ email: 'brouillon-publie@exemple.test' });
+  const token = env.tokenFor(reader);
+
+  // Les deux routes acceptent une fiche publiée par le drapeau isPublished,
+  // même si son statut éditorial est encore « draft ».
+  const local = await env.createEbook({
+    files: ['fr'],
+    bytes: 2048,
+    overrides: {
+      slug: 'livre-local-brouillon-publie',
+      status: 'draft',
+      isPublished: true
+    }
+  });
+  await local.book.reload();
+  assert.equal(local.book.status, 'draft');
+  assert.equal(local.book.isPublished, true);
+  await env.createEntitlement(reader.id, local.book.id, {
+    downloadCount: 0,
+    downloadLimit: 1,
+    contentLanguage: 'fr'
+  });
+
+  const localDownload = await env.request('GET', '/books/livre-local-brouillon-publie/local-download', { token });
+  assert.equal(localDownload.status, 200);
+  assert.equal(localDownload.headers['content-type'], 'application/pdf');
+  assert.ok(localDownload.buffer.equals(local.contents.fr.buffer), 'le PDF local doit être rendu');
+
+  const sample = await env.createSampleEbook({
+    slug: 'demo-brouillon-publie',
+    status: 'draft',
+    isPublished: true
+  });
+  await sample.reload();
+  assert.equal(sample.status, 'draft');
+  assert.equal(sample.isPublished, true);
+  await env.createEntitlement(reader.id, sample.id, {
+    downloadCount: 0,
+    downloadLimit: 1,
+    contentLanguage: null
+  });
+
+  const sampleDownload = await env.request('GET', '/books/demo-brouillon-publie/sample-download', { token });
+  assert.equal(sampleDownload.status, 200);
+  assert.equal(sampleDownload.headers['content-type'], 'application/pdf');
+  assert.ok(sampleDownload.buffer.equals(fs.readFileSync(SAMPLE_EBOOK_PATH)), 'le PDF de démonstration doit être rendu');
+});
+
+test('isPublished=true avec status=archived répond 404 sur /local-download et /sample-download, sans consommer le quota', async () => {
+  const env = await ready;
+  await env.truncate();
+
+  const reader = await env.createReader({ email: 'archive-publie@exemple.test' });
+  const token = env.tokenFor(reader);
+
+  // Le drapeau de publication ne suffit pas : une fiche archivée reste fermée
+  // aux deux routes, même avec un PDF présent et un droit actif.
+  const local = await env.createEbook({
+    files: ['fr'],
+    bytes: 2048,
+    overrides: {
+      slug: 'livre-local-archive-publie',
+      status: 'archived',
+      isPublished: true
+    }
+  });
+  await local.book.reload();
+  assert.equal(local.book.status, 'archived');
+  assert.equal(local.book.isPublished, true);
+  const localEntitlement = await env.createEntitlement(reader.id, local.book.id, {
+    downloadCount: 0,
+    downloadLimit: 1,
+    contentLanguage: 'fr'
+  });
+
+  const localDownload = await env.request('GET', '/books/livre-local-archive-publie/local-download', { token });
+  assert.equal(localDownload.status, 404);
+  assert.deepEqual(localDownload.data, { message: 'Fichier ebook introuvable.' });
+  assert.equal(localDownload.headers['content-type'], 'application/json; charset=utf-8');
+  assert.equal(localDownload.headers['content-disposition'], undefined);
+  assert.equal(localDownload.headers['x-download-remaining'], undefined);
+  assert.equal((await env.models.Entitlement.findByPk(localEntitlement.id)).downloadCount, 0);
+
+  // Contrôle positif : le même livre et le même droit servent le PDF dès que
+  // l'archive est rouverte, ce qui prouve que le 404 vient bien du statut.
+  await local.book.update({ status: 'published' });
+  const reopenedLocal = await env.request('GET', '/books/livre-local-archive-publie/local-download', { token });
+  assert.equal(reopenedLocal.status, 200);
+  assert.ok(reopenedLocal.buffer.equals(local.contents.fr.buffer), 'le PDF local doit être rendu après réouverture');
+  assert.equal((await env.models.Entitlement.findByPk(localEntitlement.id)).downloadCount, 1);
+
+  const sample = await env.createSampleEbook({
+    slug: 'demo-archive-publie',
+    status: 'archived',
+    isPublished: true
+  });
+  await sample.reload();
+  assert.equal(sample.status, 'archived');
+  assert.equal(sample.isPublished, true);
+  const sampleEntitlement = await env.createEntitlement(reader.id, sample.id, {
+    downloadCount: 0,
+    downloadLimit: 1,
+    contentLanguage: null
+  });
+
+  const sampleDownload = await env.request('GET', '/books/demo-archive-publie/sample-download', { token });
+  assert.equal(sampleDownload.status, 404);
+  assert.deepEqual(sampleDownload.data, { message: 'Fichier de démonstration introuvable.' });
+  assert.equal(sampleDownload.headers['content-type'], 'application/json; charset=utf-8');
+  assert.equal(sampleDownload.headers['content-disposition'], undefined);
+  assert.equal(sampleDownload.headers['x-download-remaining'], undefined);
+  assert.equal((await env.models.Entitlement.findByPk(sampleEntitlement.id)).downloadCount, 0);
+
+  // Contrôle positif équivalent pour la démonstration : le quota n'est
+  // consommé qu'après la réouverture de la fiche.
+  await sample.update({ status: 'published' });
+  const reopenedSample = await env.request('GET', '/books/demo-archive-publie/sample-download', { token });
+  assert.equal(reopenedSample.status, 200);
+  assert.ok(reopenedSample.buffer.equals(fs.readFileSync(SAMPLE_EBOOK_PATH)), 'le PDF de démonstration doit être rendu après réouverture');
+  assert.equal((await env.models.Entitlement.findByPk(sampleEntitlement.id)).downloadCount, 1);
+});

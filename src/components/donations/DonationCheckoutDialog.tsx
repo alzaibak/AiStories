@@ -3,6 +3,8 @@ import { loadStripe } from '@stripe/stripe-js';
 import { EmbeddedCheckout, EmbeddedCheckoutProvider } from '@stripe/react-stripe-js';
 import { LockKeyhole, X } from 'lucide-react';
 import { translateText as t, type SiteLanguage } from '@/lib/localization';
+import { isNativeApp } from '@/lib/offline/runtime';
+import { NativeDonationNotice } from './NativeDonationNotice';
 
 /**
  * What the server returns after creating an embedded Checkout session: the
@@ -49,12 +51,17 @@ export function DonationCheckoutDialog({
   onClose,
   onComplete
 }: Props) {
+  /*
+   * Last-resort guard: the native pages never open this dialog. If a future
+   * surface does, Stripe.js must not load on a `capacitor://` origin.
+   */
+  const native = isNativeApp();
   const closeButton = useRef<HTMLButtonElement | null>(null);
   // `loadStripe` ne doit pas partir au chargement de l'application : il insère le
   // script Stripe.js (~1 MB) dès son appel. Il n'est demandé qu'à l'ouverture.
   const stripePromise = useMemo(
-    () => (publishableKey && checkout ? loadStripe(publishableKey) : null),
-    [checkout]
+    () => (publishableKey && checkout && !native ? loadStripe(publishableKey) : null),
+    [checkout, native]
   );
   const amountLabel = useMemo(
     () => (checkout ? formatAmount(checkout.amount, checkout.currency, language) : ''),
@@ -134,7 +141,9 @@ export function DonationCheckoutDialog({
         </dl>
 
         <div className="mt-4">
-          {stripePromise ? (
+          {native ? (
+            <NativeDonationNotice language={language} className="p-4 leading-7" />
+          ) : stripePromise ? (
             <EmbeddedCheckoutProvider
               stripe={stripePromise}
               options={{ clientSecret: checkout.clientSecret, onComplete }}
@@ -148,10 +157,10 @@ export function DonationCheckoutDialog({
           )}
         </div>
 
-        <p className="mt-4 flex items-center justify-center gap-2 text-center text-xs leading-6 text-ink-muted">
+        {!native && <p className="mt-4 flex items-center justify-center gap-2 text-center text-xs leading-6 text-ink-muted">
           <LockKeyhole size={13} aria-hidden="true" />
           {t('مدفوعات آمنة عبر Stripe، Visa وMastercard.', language)}
-        </p>
+        </p>}
       </div>
     </div>
   );

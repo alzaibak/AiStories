@@ -96,7 +96,8 @@ const {
   availabilitySummary,
   availabilityModeOf,
   baseFormatFor,
-  hasDigitalFormat
+  hasDigitalFormat,
+  isPubliclyVisible
 } = require('../utils/bookAvailability');
 const { shippingCountriesWithoutFee } = require('../utils/bookShipping');
 const { logSecurityEvent } = require('../utils/securityEvents');
@@ -1432,12 +1433,18 @@ router.get('/downloads/:token', async (req, res, next) => {
       await refuseDownloadToken(req, res);
       return;
     }
+    const book = await Book.findByPk(pending.bookId);
+    // Une fiche archivée ou retirée du catalogue n'est plus servie, même avec
+    // un lien émis avant l'archivage : refus avant toute consommation, sans
+    // révéler l'état éditorial. Ce refus passe avant celui du quota épuisé,
+    // pour ne pas annoncer un lien qui ne remarchera pas.
+    const file = isPubliclyVisible(book)
+      ? resolveBookFile(book, pending.entitlement?.contentLanguage || null)
+      : null;
+    if (!file) return res.status(404).json({ message: 'Fichier introuvable.' });
     if (pending.exhausted) {
       return res.status(409).json({ message: 'Ce PDF a déjà été téléchargé. Vous pouvez le retrouver dans votre profil.', code: 'DOWNLOAD_LIMIT_REACHED' });
     }
-    const book = await Book.findByPk(pending.bookId);
-    const file = book ? resolveBookFile(book, pending.entitlement?.contentLanguage || null) : null;
-    if (!book || !file) return res.status(404).json({ message: 'Fichier introuvable.' });
     if (localBookFileMissing(file.key)) {
       return res.status(404).json({ message: 'Fichier ebook introuvable.' });
     }
@@ -1447,6 +1454,9 @@ router.get('/downloads/:token', async (req, res, next) => {
     if (!consumed) {
       await refuseDownloadToken(req, res);
       return;
+    }
+    if (consumed.unavailable) {
+      return res.status(404).json({ message: 'Fichier introuvable.' });
     }
     if (consumed.exhausted) {
       return res.status(409).json({ message: 'Ce PDF a déjà été téléchargé. Vous pouvez le retrouver dans votre profil.', code: 'DOWNLOAD_LIMIT_REACHED' });
@@ -1487,7 +1497,7 @@ router.get('/downloads/:token', async (req, res, next) => {
 
 router.get('/books/:slug/local-download', authenticate, async (req, res, next) => {
   try {
-    const book = await Book.findOne({ where: { slug: req.params.slug, status: 'published' } });
+    const book = await Book.findOne({ where: { slug: req.params.slug, status: { [Op.ne]: 'archived' }, [Op.or]: [{ status: 'published' }, { isPublished: true }] } });
     if (!book || !hasDigitalFormat(book)) return res.status(404).json({ message: 'Fichier ebook introuvable.' });
     if (!await canAccessBook({ userId: req.user.id, role: req.user.role, book, allowExhausted: true })) {
       return res.status(403).json({ message: 'Un droit de téléchargement actif est requis.', code: 'CONTENT_LOCKED' });
@@ -1527,7 +1537,7 @@ router.get('/books/:slug/local-download', authenticate, async (req, res, next) =
 
 router.get('/books/:slug/sample-download', authenticate, async (req, res, next) => {
   try {
-    const book = await Book.findOne({ where: { slug: req.params.slug, status: 'published' } });
+    const book = await Book.findOne({ where: { slug: req.params.slug, status: { [Op.ne]: 'archived' }, [Op.or]: [{ status: 'published' }, { isPublished: true }] } });
     if (!book || !hasDigitalFormat(book) || book.fileStorageKey !== SAMPLE_EBOOK_STORAGE_KEY) {
       return res.status(404).json({ message: 'Fichier de démonstration introuvable.' });
     }

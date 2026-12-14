@@ -1,13 +1,13 @@
 {
   "accounts": {
-    "reader": 12,
-    "unverified": 13,
-    "pending": 14,
-    "suspended": 15,
-    "editor": 16,
-    "reviewer": 17,
-    "admin": 18,
-    "superadmin": 19
+    "reader": 888,
+    "unverified": 889,
+    "pending": 890,
+    "suspended": 891,
+    "editor": 892,
+    "reviewer": 893,
+    "admin": 894,
+    "superadmin": 895
   },
   "emails": {
     "reader": "qa.reader@qa.test",
@@ -23,44 +23,55 @@
   "campaignSlug": "qa-campagne",
   "stories": [
     {
-      "id": 1,
+      "id": 244,
+      "slug": "histoire-sequence-31e5a9d7",
+      "status": "published",
+      "isFree": true
+    },
+    {
+      "id": 276,
       "slug": "yunus",
       "status": "draft",
       "isFree": true
     },
     {
-      "id": 2,
+      "id": 277,
       "slug": "companionship-in-the-cave",
       "status": "published",
       "isFree": true
     },
     {
-      "id": 3,
+      "id": 278,
       "slug": "honesty-in-the-library",
-      "status": "in_review",
+      "status": "draft",
       "isFree": false
     }
   ],
   "collections": [
     {
-      "id": 1,
+      "id": 142,
+      "slug": "sequence-test-31e5a9d7",
+      "title": "Sequence test 31e5a9d7"
+    },
+    {
+      "id": 160,
       "slug": "prophets-stories",
       "title": "قصص الأنبياء"
     },
     {
-      "id": 2,
+      "id": 161,
       "slug": "companions",
       "title": "قصص الصحابة"
     },
     {
-      "id": 3,
+      "id": 162,
       "slug": "new-stories",
       "title": "حكايات تربوية جديدة"
     }
   ],
   "books": [
     {
-      "id": 1,
+      "id": 330,
       "slug": "yunus-ebook",
       "title": "يونس عليه السلام — كتاب إلكتروني",
       "status": "draft",
@@ -68,7 +79,7 @@
       "price": "4.90"
     },
     {
-      "id": 2,
+      "id": 331,
       "slug": "kindness-lantern-demo",
       "title": "مصباح اللطف — كتاب إلكتروني تجريبي",
       "status": "draft",
@@ -76,7 +87,7 @@
       "price": "4.90"
     },
     {
-      "id": 3,
+      "id": 332,
       "slug": "prophets-stories-print",
       "title": "قصص الأنبياء — نسخة مطبوعة",
       "status": "draft",
@@ -84,18 +95,5 @@
       "price": "14.90"
     }
   ],
-  "boxes": [
-    {
-      "id": 9,
-      "slug": "hvyvpiuuoz",
-      "status": "draft",
-      "price": "20.00"
-    },
-    {
-      "id": 10,
-      "slug": "hvyvpiuuoz-2",
-      "status": "active",
-      "price": "20.00"
-    }
-  ]
+  "boxes": []
 }

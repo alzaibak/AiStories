@@ -2167,7 +2167,26 @@ const catalog: Record<Exclude<SiteLanguage, 'ar'>, Record<string, string>> = {
     'جرّب وضع القراءة': 'Try reading mode',
     'خلفية داكنة دافئة مريحة للعين ونص أوسع للقراءة الطويلة. غيّره متى شئت من الزر أعلى الصفحة.': 'A warm dark background that is easy on the eyes, with a wider column for long reads. Change it any time from the button at the top.',
     'تفعيل وضع القراءة': 'Turn on reading mode',
-    'لاحقًا': 'Later'
+    'لاحقًا': 'Later',
+    // Offline mode and subscription status on the device.
+    'لا يوجد اتصال بالإنترنت — تقرأ الآن ما حفظته على هذا الجهاز.': 'No internet connection — you are reading what is saved on this device.',
+    'عاد الاتصال بالإنترنت.': 'Connection restored.',
+    'لا يوجد اتصال بالإنترنت، وهذا المحتوى غير محفوظ على هذا الجهاز.': 'No internet connection, and this content is not saved on this device.',
+    'اشتراكك نشط حتى {date}. لا حاجة للدفع مرة أخرى.': 'Your subscription is active until {date}. There is no need to pay again.',
+    'اشتراكك نشط. لا حاجة للدفع مرة أخرى.': 'Your subscription is active. There is no need to pay again.',
+    'اشتراكك مرتبط بحسابك، فلا حاجة للدفع مرة أخرى هنا.': 'Your subscription is tied to your account, so there is no need to pay again here.',
+    'إدارة الاشتراك': 'Manage subscription',
+    'أنت غير متصل بالإنترنت.': 'You are offline.',
+    'يتطلب الاشتراك اتصالاً بالإنترنت.': 'A subscription needs an internet connection.',
+    'متاح للقراءة دون اتصال': 'Available offline',
+    'فتح النسخة المحفوظة': 'Open saved copy',
+    'الاشتراك غير متاح داخل التطبيق. يمكنك إدارة اشتراكك من حسابك.': 'Subscriptions are not available inside the app. You can manage yours from your account.',
+    'الاشتراك غير متاح داخل التطبيق.': 'Subscriptions are not available inside the app.',
+    'الدفع غير متاح داخل التطبيق.': 'Payment is not available inside the app.',
+    'الشراء غير متاح داخل التطبيق.': 'Buying is not available inside the app.',
+    'التبرع عبر البطاقة غير متاح داخل التطبيق. تبرع من الموقع في متصفحك.': 'Card donations are not available inside the app. Donate on the website in your browser.',
+    'افتح صفحة التبرع في المتصفح': 'Open the donation page in your browser',
+    'غير متاح': 'Not available'
   },
   fr: {
     ...french, ...featureFrench, ...designFrench, ...phase1French, ...journeyFrench,
@@ -2176,7 +2195,26 @@ const catalog: Record<Exclude<SiteLanguage, 'ar'>, Record<string, string>> = {
     'جرّب وضع القراءة': 'Essayez le mode lecture',
     'خلفية داكنة دافئة مريحة للعين ونص أوسع للقراءة الطويلة. غيّره متى شئت من الزر أعلى الصفحة.': 'Un fond sombre et chaleureux, confortable pour les yeux, avec une colonne plus large pour les longues lectures. Changez-le à tout moment depuis le bouton en haut.',
     'تفعيل وضع القراءة': 'Activer le mode lecture',
-    'لاحقًا': 'Plus tard'
+    'لاحقًا': 'Plus tard',
+    // Mode hors ligne et statut de l’abonnement sur l’appareil.
+    'لا يوجد اتصال بالإنترنت — تقرأ الآن ما حفظته على هذا الجهاز.': 'Pas de connexion Internet — vous lisez ce qui est enregistré sur cet appareil.',
+    'عاد الاتصال بالإنترنت.': 'Connexion rétablie.',
+    'لا يوجد اتصال بالإنترنت، وهذا المحتوى غير محفوظ على هذا الجهاز.': 'Pas de connexion Internet, et ce contenu n’est pas enregistré sur cet appareil.',
+    'اشتراكك نشط حتى {date}. لا حاجة للدفع مرة أخرى.': 'Votre abonnement est actif jusqu’au {date}. Inutile de payer à nouveau.',
+    'اشتراكك نشط. لا حاجة للدفع مرة أخرى.': 'Votre abonnement est actif. Inutile de payer à nouveau.',
+    'اشتراكك مرتبط بحسابك، فلا حاجة للدفع مرة أخرى هنا.': 'Votre abonnement est lié à votre compte : inutile de payer à nouveau ici.',
+    'إدارة الاشتراك': 'Gérer l’abonnement',
+    'أنت غير متصل بالإنترنت.': 'Vous êtes hors ligne.',
+    'يتطلب الاشتراك اتصالاً بالإنترنت.': 'Un abonnement nécessite une connexion Internet.',
+    'متاح للقراءة دون اتصال': 'Disponible hors ligne',
+    'فتح النسخة المحفوظة': 'Ouvrir la copie enregistrée',
+    'الاشتراك غير متاح داخل التطبيق. يمكنك إدارة اشتراكك من حسابك.': 'L’abonnement n’est pas disponible dans l’application. Gérez-le depuis votre compte.',
+    'الاشتراك غير متاح داخل التطبيق.': 'L’abonnement n’est pas disponible dans l’application.',
+    'الدفع غير متاح داخل التطبيق.': 'Le paiement n’est pas disponible dans l’application.',
+    'الشراء غير متاح داخل التطبيق.': 'L’achat n’est pas disponible dans l’application.',
+    'التبرع عبر البطاقة غير متاح داخل التطبيق. تبرع من الموقع في متصفحك.': 'Le don par carte n’est pas disponible dans l’application. Faites votre don sur le site, dans votre navigateur.',
+    'افتح صفحة التبرع في المتصفح': 'Ouvrir la page de don dans votre navigateur',
+    'غير متاح': 'Indisponible'
   }
 };
 

@@ -1,6 +1,45 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { api, clearAuthToken, getAuthToken, setAuthToken, type PlatformUser, type ReaderSubscription } from '@/lib/api';
+import { ApiError, api, clearAuthToken, getAuthToken, setAuthToken, type PlatformUser, type ReaderSubscription } from '@/lib/api';
+import { clearPrivateCache } from '@/lib/offline/cache';
+import { activeSubscription } from '@/lib/subscription';
+
+/*
+ * The last known profile is kept on the device so the app opens without a
+ * network, and so a paid plan stays visible offline. It is scoped to one token
+ * and removed on logout; only a 401 from the API ends the session.
+ */
+const USER_SNAPSHOT_KEY = 'storiesUserSnapshot';
+const USER_SNAPSHOT_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+
+function readUserSnapshot(): PlatformUser | null {
+  try {
+    const raw = localStorage.getItem(USER_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { user?: PlatformUser; savedAt?: number };
+    if (!parsed?.user || !parsed.savedAt) return null;
+    if (Date.now() - parsed.savedAt > USER_SNAPSHOT_MAX_AGE_MS) return null;
+    return parsed.user;
+  } catch {
+    return null;
+  }
+}
+
+function writeUserSnapshot(user: PlatformUser) {
+  try {
+    localStorage.setItem(USER_SNAPSHOT_KEY, JSON.stringify({ user, savedAt: Date.now() }));
+  } catch {
+    /* Storage full or disabled: the live session still works. */
+  }
+}
+
+function clearUserSnapshot() {
+  try {
+    localStorage.removeItem(USER_SNAPSHOT_KEY);
+  } catch {
+    /* ignore */
+  }
+}
 
 interface AuthContextValue {
   user: PlatformUser | null;
@@ -17,6 +56,8 @@ interface AuthContextValue {
   registerReader: (data: { firstName: string; lastName: string; email: string; password: string; language: 'ar' | 'en' | 'fr' }, verificationToken: string) => Promise<string>;
   logout: () => void;
   refreshUser: () => Promise<void>;
+  /** The plan that currently opens paid content, if any. */
+  subscription: ReaderSubscription | null;
 }
 
 const StoryAuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -37,12 +78,24 @@ export function StoryAuthProvider({ children }: { children: ReactNode }) {
     }
     try {
       const response = await api.get<{ user: PlatformUser; subscriptions?: ReaderSubscription[] }>('/auth/me');
-      setUser({ ...response.user, subscriptions: response.subscriptions || [] });
+      const nextUser = { ...response.user, subscriptions: response.subscriptions || [] };
+      setUser(nextUser);
+      writeUserSnapshot(nextUser);
       setError(null);
     } catch (caught) {
-      clearAuthToken();
-      setUser(null);
-      setError(caught instanceof Error ? caught.message : 'Impossible de vérifier la session.');
+      if (caught instanceof ApiError && caught.status === 401) {
+        // Only the server can prove the session is over.
+        clearAuthToken();
+        clearUserSnapshot();
+        setUser(null);
+        setError(caught.message);
+      } else {
+        // Offline (or timeout): keep the token and open with the last profile,
+        // which still carries the plan bought on the website.
+        const cachedUser = readUserSnapshot();
+        setUser(cachedUser);
+        setError(cachedUser ? null : (caught instanceof Error ? caught.message : 'Impossible de vérifier la session.'));
+      }
     } finally {
       setIsLoading(false);
     }
@@ -55,6 +108,8 @@ export function StoryAuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const handleExpiredSession = () => {
       clearAuthToken();
+      clearUserSnapshot();
+      void clearPrivateCache();
       setUser(null);
       setError(null);
       setIsLoading(false);
@@ -138,15 +193,20 @@ export function StoryAuthProvider({ children }: { children: ReactNode }) {
 
   const logout = () => {
     clearAuthToken();
+    clearUserSnapshot();
     setUser(null);
     setError(null);
+    // Private cached pages must not outlive the session on this device.
+    void clearPrivateCache();
   };
+
+  const subscription = useMemo(() => activeSubscription(user), [user]);
 
   return <StoryAuthContext.Provider value={{
     user, isLoading, error, login, requestPasswordResetCode, verifyPasswordResetCode, resetPassword,
     adminLogin, verifyAdminCode,
     requestReaderRegistrationCode, verifyReaderRegistrationCode, registerReader,
-    logout, refreshUser
+    logout, refreshUser, subscription
   }}>{children}</StoryAuthContext.Provider>;
 }
 

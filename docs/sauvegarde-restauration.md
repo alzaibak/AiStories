@@ -4,6 +4,8 @@
 **Périmètre :** `backend/private_uploads` (PDF vendus, médias d'histoire privés) et la base MySQL, vers un disque local.
 **Constats traités :** U-6 de [`docs/uploads.md`](./uploads.md) (aucune sauvegarde documentée) et la dépendance au stockage local actée dans [`README.md`](../README.md) (stockage local uniquement).
 
+> Ce document décrit le script local `backend/scripts/backup-private-data.js`. La chaîne automatique (tâche 03:00, archive des secrets, copie hors site chiffrée, alerte) est décrite dans [`docs/archivage.md`](./archivage.md) et [`docs/sauvegardes.md`](./sauvegardes.md).
+
 ---
 
 ## 1. Pourquoi c'est critique

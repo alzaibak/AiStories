@@ -3,6 +3,7 @@ import { useEffect, useState, FormEvent } from 'react';
 import { BookOpen, CreditCard, ShieldCheck, ShoppingBag } from 'lucide-react';
 import { useStoryAuth } from '@/contexts/StoryAuthContext';
 import { ApiError, api } from '@/lib/api';
+import { isNativeApp } from '@/lib/offline/runtime';
 import { translateText as t } from '@/lib/localization';
 import { useSiteLanguage } from '@/hooks/useLanguage';
 import { SiteLayout, Link, useLocalizedNavigate, bookLanguageLabel, Container, formatPrice, LoadingState, ErrorState, CartItem, CartPayload, GUEST_CART_KEY, readPreferredShippingCountry, storePreferredShippingCountry, readGuestCart, cartLinePath, emptyCart, countryLabel } from './StoryPlatform';
@@ -160,6 +161,13 @@ export function CartPage() {
   async function checkout(event: FormEvent) {
     event.preventDefault();
     if (!cart.items.length) return;
+    // No digital or physical order is paid inside the native shell: the store
+    // billing rules apply to e-books and subscriptions, and a Stripe redirect
+    // would leave the WebView for the website. The cart stays usable as a list.
+    if (isNativeApp()) {
+      setError('الدفع غير متاح داخل التطبيق.');
+      return;
+    }
     const hasEbook = cart.items.some((item) => item.format === 'ebook');
     const printItem = cart.items.some((item) => item.format === 'print');
     const boxItem = cart.items.find((item) => item.format === 'mystery_box');
