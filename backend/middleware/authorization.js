@@ -1,21 +1,55 @@
 const jwt = require('jsonwebtoken');
 const { User } = require('../models');
+const {
+  CSRF_HEADER,
+  getSessionCookie,
+  getCsrfCookie,
+  sameToken
+} = require('../utils/sessionCookies');
 
 // Rôles du portail administrateur : seuls eux sont soumis aux règles admin
 // (session `aud: admin`, mot de passe à changer).
 const ADMIN_ROLES = ['ADMIN', 'SUPER_ADMIN', 'EDITOR', 'REVIEWER'];
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+function extractCredentials(req) {
+  const authorization = req.headers.authorization;
+  if (authorization !== undefined) {
+    if (typeof authorization !== 'string' || !authorization.startsWith('Bearer ')) {
+      return { invalid: true };
+    }
+    return { token: authorization.slice(7), source: 'bearer' };
+  }
+  const cookieToken = getSessionCookie(req);
+  return cookieToken ? { token: cookieToken, source: 'cookie' } : null;
+}
+
+function hasValidCsrf(req) {
+  return sameToken(req.get(CSRF_HEADER), getCsrfCookie(req));
+}
+
+function requireCsrfForCookieAuth(req, res, next) {
+  const credentials = extractCredentials(req);
+  if (credentials && credentials.source === 'cookie' && !SAFE_METHODS.has(req.method) && !hasValidCsrf(req)) {
+    return res.status(403).json({ message: 'Jeton CSRF manquant ou invalide.', code: 'CSRF_INVALID' });
+  }
+  next();
+}
 
 async function authenticate(req, res, next) {
   try {
-    const authorization = req.headers.authorization;
-    if (!authorization || !authorization.startsWith('Bearer ')) {
+    const credentials = extractCredentials(req);
+    if (!credentials || credentials.invalid) {
       return res.status(401).json({ message: 'Authentification requise.' });
     }
-    const claims = jwt.verify(authorization.slice(7), process.env.JWT_SECRET_KEY);
+    const claims = jwt.verify(credentials.token, process.env.JWT_SECRET_KEY);
     const user = await User.findByPk(claims.id);
     if (!user || user.status !== 'ACTIVE' || claims.status !== user.status || !user.emailVerifiedAt ||
       claims.role !== user.role || (claims.tokenVersion || 0) !== (user.tokenVersion || 0)) {
       return res.status(401).json({ message: 'Identifiants invalides ou compte indisponible.' });
+    }
+    if (credentials.source === 'cookie' && !SAFE_METHODS.has(req.method) && !hasValidCsrf(req)) {
+      return res.status(403).json({ message: 'Jeton CSRF manquant ou invalide.', code: 'CSRF_INVALID' });
     }
     const adminRequest = /^\/api\/(?:v1\/)?admin(?:\/|$)/.test(req.originalUrl);
     if (adminRequest && (claims.aud !== 'admin' || !ADMIN_ROLES.includes(user.role))) {
@@ -48,7 +82,7 @@ async function authenticate(req, res, next) {
 }
 
 function optionalAuthenticate(req, res, next) {
-  if (!req.headers.authorization) return next();
+  if (!req.headers.authorization && !getSessionCookie(req)) return next();
   return authenticate(req, res, next);
 }
 
@@ -64,4 +98,4 @@ function allowRoles(...roles) {
   };
 }
 
-module.exports = { authenticate, optionalAuthenticate, allowRoles };
+module.exports = { authenticate, optionalAuthenticate, allowRoles, requireCsrfForCookieAuth };

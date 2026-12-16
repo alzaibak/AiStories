@@ -115,28 +115,32 @@ et `fonts/`.
 
 ### 1.4 CORS — mesuré
 
-`backend/index.js:43-54` : liste explicite issue de `CLIENT_URL` + `ADMIN_URL`, origines admin distinctes
-pour `/api/admin` et `/api/v1/admin`, `/api/v1/auth/me` accepté pour les deux.
+`backend/index.js` : liste explicite issue de `CLIENT_URL` + `ADMIN_URL`, origines admin distinctes
+pour `/api/admin` et `/api/v1/admin`, `/api/v1/auth/me` et `/api/v1/auth/logout` acceptés pour les deux.
 
 Mesures sur `GET /api/v1/health` :
 
 | Origine envoyée | Résultat |
 |---|---|
 | `https://evil.example` | **aucun** `Access-Control-Allow-Origin` (bloqué) |
-| `http://localhost:8080` | `Access-Control-Allow-Origin: http://localhost:8080` + `Vary: Origin` |
-| aucune | requête acceptée (`origin: true`), pertinent pour les clients non navigateur |
+| `http://localhost:8080` | `Access-Control-Allow-Origin: http://localhost:8080` + `Access-Control-Allow-Credentials: true` + `Vary: Origin` |
+| aucune | requête acceptée, aucun en-tête CORS `*` |
 
-Restent non restreints : **méthodes** (le middleware annonce `GET,HEAD,PUT,PATCH,POST,DELETE`), **en-têtes
-autorisés** (reflétés depuis `Access-Control-Request-Headers`) et absence de `maxAge` (préflight rejoué).
-Pas de `credentials: true` — cohérent avec l'authentification par jeton.
+`credentials: true` n'est envoyé que pour une origine autorisée (liste stricte, jamais `*`). Les
+**méthodes** et **en-têtes autorisés** sont explicites (dont `X-CSRF-Token`), avec `maxAge: 600`.
 
 ### 1.5 Cookies et CSRF
 
-- **Aucun cookie** posé ni lu : pas de `res.cookie`, pas de `cookie-parser`, aucun `Set-Cookie` dans le
-  code. La session est un JWT dans l'en-tête `Authorization`, conservé côté navigateur dans `localStorage`
-  (`src/lib/api.ts:88-104`).
-- **CSRF sans objet** aujourd'hui (aucune action authentifiée par cookie). En contrepartie, un XSS peut lire
-  le jeton : **la CSP est le contrôle compensatoire principal**, et elle est désormais appliquée.
+- **Cookie de session `stories_sid`** : JWT `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` en production
+  (et `SameSite=None; Secure` pour les origines natives Capacitor), durée 3 jours lecteur / 3 h admin.
+  Le JWT n'est plus renvoyé dans le JSON de connexion ni stocké dans `localStorage`.
+- **Protection CSRF** : cookie `stories_csrf` + en-tête `X-CSRF-Token` (double soumission, comparaison à
+  temps constant) obligatoire sur toute mutation authentifiée par cookie ; les requêtes `Bearer` en sont
+  exemptées pour les clients API. Le jeton CSRF est renvoyé par la connexion, la vérification admin et
+  `/auth/me`. `POST /auth/logout` efface les deux cookies ; le changement/réinitialisation de mot de passe
+  les efface aussi.
+- Le snapshot de profil hors ligne (`storiesUserSnapshot`) reste dans `localStorage` mais ne contient
+  aucun jeton ; les anciennes clés `storiesToken`/`tenderingToken` sont purgées au chargement.
 
 ### 1.6 Contenu des pages
 
@@ -344,12 +348,13 @@ par jeton.
    tant que `admin`, `api`, `mail` et les statiques ne sont pas tous servis en HTTPS ; `preload` seulement
    après vérification de **tous** les sous-domaines et inscription sur hstspreload.org (non activé ici).
 
-### 3.8 Cookies et CSRF (si migration un jour)
+### 3.8 Cookies et CSRF
 
-Aucun cookie aujourd'hui. Si le jeton quitte `localStorage` : `__Host-sid` (`Secure`, `Path=/`, sans
-`Domain`), `HttpOnly`, `SameSite=Lax`, durée ≤ 8 h, rotation à la connexion ; jeton CSRF double soumission
-+ contrôle `Origin`/`Sec-Fetch-Site` sur toute mutation ; CORS passe alors à `credentials: true` **avec**
-liste d'origines stricte.
+La session navigateur est un cookie `stories_sid` (`HttpOnly`, `Secure` en production, `SameSite=Lax`,
+`Path=/`, sans `Domain`), avec cookie CSRF double soumission `stories_csrf` et en-tête `X-CSRF-Token`
+contrôlé sur les mutations authentifiées par cookie. Le CORS est passé à `credentials: true` **avec** une
+liste d'origines stricte. Les clients API `Bearer` restent acceptés ; le jeton de session n'est plus
+stocké dans `localStorage`. Durées : 3 jours lecteur, 3 h admin.
 
 ### 3.9 `robots.txt` et `security.txt`
 

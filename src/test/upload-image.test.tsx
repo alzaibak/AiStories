@@ -37,6 +37,7 @@ class FakeXhr {
   method = '';
   url = '';
   headers: Record<string, string> = {};
+  withCredentials = false;
   body: FormData | null = null;
 
   open(method: string, url: string) {
@@ -95,7 +96,8 @@ function UploadBar({ file }: { file: File }) {
 beforeEach(() => {
   FakeXhr.instances = [];
   globalThis.XMLHttpRequest = FakeXhr as unknown as typeof XMLHttpRequest;
-  localStorage.setItem('storiesToken', 'token-123');
+  localStorage.clear();
+  document.cookie = 'stories_csrf=csrf-upload; path=/';
   compressMock.mockReset();
 });
 
@@ -139,7 +141,9 @@ describe('api.uploadImage', () => {
     const xhr = FakeXhr.instances[0];
     expect(xhr.method).toBe('POST');
     expect(xhr.url).toContain('/admin/content/images');
-    expect(xhr.headers.Authorization).toBe('Bearer token-123');
+    expect(xhr.withCredentials).toBe(true);
+    expect(xhr.headers['X-CSRF-Token']).toBe('csrf-upload');
+    expect(xhr.headers.Authorization).toBeUndefined();
     const sent = xhr.body?.get('file') as File;
     expect(sent).toBe(compressed);
     expect(xhr.body?.get('role')).toBe('cover');

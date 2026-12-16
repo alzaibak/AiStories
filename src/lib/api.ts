@@ -87,31 +87,98 @@ export interface ReaderSubscription {
   };
 }
 
-const AUTH_TOKEN_KEY = 'storiesToken';
-const LEGACY_AUTH_TOKEN_KEY = 'tenderingToken';
+const LEGACY_AUTH_TOKEN_KEYS = ['storiesToken', 'tenderingToken'];
+const CSRF_COOKIE = 'stories_csrf';
+const CSRF_HEADER = 'X-CSRF-Token';
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const PUBLIC_AUTH_PATHS = [
+  '/auth/login',
+  '/admin/auth/login',
+  '/admin/auth/verify-code',
+  '/auth/password/request-code',
+  '/auth/password/verify-code',
+  '/auth/password/reset',
+  '/reader/auth/register/request-code',
+  '/reader/auth/register/verify-code',
+  '/reader/auth/register',
+  '/admin/auth/register/request-code',
+  '/admin/auth/register/verify-code',
+  '/admin/auth/register'
+];
 
-export function getAuthToken() {
-  const token = localStorage.getItem(AUTH_TOKEN_KEY);
-  if (token) return token;
-  const legacyToken = localStorage.getItem(LEGACY_AUTH_TOKEN_KEY);
-  if (!legacyToken) return null;
-  localStorage.setItem(AUTH_TOKEN_KEY, legacyToken);
-  localStorage.removeItem(LEGACY_AUTH_TOKEN_KEY);
-  return legacyToken;
+let csrfToken: string | null = null;
+
+function clearLegacyAuthTokens() {
+  try {
+    for (const key of LEGACY_AUTH_TOKEN_KEYS) localStorage.removeItem(key);
+  } catch {
+    /* Storage disabled: nothing to clean. */
+  }
 }
 
-export function setAuthToken(token: string) {
-  localStorage.setItem(AUTH_TOKEN_KEY, token);
-  localStorage.removeItem(LEGACY_AUTH_TOKEN_KEY);
+clearLegacyAuthTokens();
+
+export function clearAuthState() {
+  csrfToken = null;
+  clearLegacyAuthTokens();
 }
 
-export function clearAuthToken() {
-  localStorage.removeItem(AUTH_TOKEN_KEY);
-  localStorage.removeItem(LEGACY_AUTH_TOKEN_KEY);
+function readCsrfCookie(): string | null {
+  if (typeof document === 'undefined') return null;
+  for (const part of document.cookie.split(';')) {
+    const index = part.indexOf('=');
+    if (index < 0) continue;
+    if (part.slice(0, index).trim() !== CSRF_COOKIE) continue;
+    try {
+      return decodeURIComponent(part.slice(index + 1).trim());
+    } catch {
+      return part.slice(index + 1).trim();
+    }
+  }
+  return null;
+}
+
+function currentCsrfToken(): string | null {
+  return csrfToken || readCsrfCookie();
+}
+
+function rememberCsrfToken(body: unknown) {
+  if (body && typeof body === 'object' && typeof (body as { csrfToken?: unknown }).csrfToken === 'string') {
+    csrfToken = (body as { csrfToken: string }).csrfToken;
+  }
+}
+
+function applyCsrfHeader(headers: Headers, method: string) {
+  if (SAFE_METHODS.has(method)) return;
+  const token = currentCsrfToken();
+  if (token) headers.set(CSRF_HEADER, token);
+}
+
+function hasSessionHint(): boolean {
+  try {
+    return Boolean(localStorage.getItem('storiesUserSnapshot'));
+  } catch {
+    return false;
+  }
+}
+
+function sessionCacheNamespace(): string | null {
+  try {
+    const raw = localStorage.getItem('storiesUserSnapshot');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { user?: { id?: number } };
+    return parsed?.user?.id ? `user-${parsed.user.id}` : null;
+  } catch {
+    return null;
+  }
+}
+
+function isPublicAuthPath(path: string): boolean {
+  return PUBLIC_AUTH_PATHS.some((candidate) => path === candidate || path.startsWith(`${candidate}?`));
 }
 
 function notifyExpiredSession() {
-  clearAuthToken();
+  clearAuthState();
   window.dispatchEvent(new CustomEvent('story-auth:expired'));
 }
 
@@ -125,7 +192,6 @@ function apiUrl(path: string) {
 type ApiErrorContext = {
   path: string;
   language: string;
-  token: string | null;
   bearerToken?: string;
   dispatchSaveError?: boolean;
 };
@@ -137,9 +203,11 @@ type ApiErrorContext = {
  * (uploadWithProgress) restent strictement alignés.
  */
 function apiErrorFromResponse(status: number, body: Record<string, unknown>, context: ApiErrorContext): ApiError {
-  const { path, language, token, bearerToken, dispatchSaveError = true } = context;
+  const { path, language, bearerToken, dispatchSaveError = true } = context;
   if (dispatchSaveError) window.dispatchEvent(new Event('save:error'));
-  if (status === 401 && token && !bearerToken) notifyExpiredSession();
+  if (status === 401 && !bearerToken && !isPublicAuthPath(path) && hasSessionHint()) {
+    notifyExpiredSession();
+  }
   if (Array.isArray(body.errors) && body.errors.length && path.startsWith('/admin/') && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('admin-form-errors', {
       detail: { errors: body.errors, message: body.message || '', suggestion: body.suggestion || '' }
@@ -169,20 +237,21 @@ function apiErrorFromResponse(status: number, body: Record<string, unknown>, con
 }
 
 export async function request<T>(path: string, init: RequestInit = {}, bearerToken?: string): Promise<T> {
-  const token = bearerToken || getAuthToken();
+  clearLegacyAuthTokens();
   const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
   const headers = new Headers(init.headers);
   if (!isFormData && init.body !== undefined && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  if (token) headers.set('Authorization', `Bearer ${token}`);
+  const method = (init.method || 'GET').toUpperCase();
+  if (bearerToken) headers.set('Authorization', `Bearer ${bearerToken}`);
+  applyCsrfHeader(headers, method);
 
   const controller = new AbortController();
   const abortFromCaller = () => controller.abort(init.signal?.reason);
   if (init.signal?.aborted) abortFromCaller();
   else init.signal?.addEventListener('abort', abortFromCaller, { once: true });
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-  const method = (init.method || 'GET').toUpperCase();
   const language = window.location.pathname.match(/^\/(ar|en|fr)(?:\/|$)/)?.[1] || 'ar';
   const messageLanguage = isSiteLanguage(language) ? language : 'ar';
   headers.set('Accept-Language', language);
@@ -195,11 +264,12 @@ export async function request<T>(path: string, init: RequestInit = {}, bearerTok
    * and admin routes are never cached (see offline/policy.ts).
    */
   const cachePolicy = method === 'GET' ? cachePolicyFor(localizedPath) : null;
-  const cacheKey = cachePolicy ? jsonCacheKey(localizedPath, cachePolicy, token) : '';
+  const cacheKey = cachePolicy ? jsonCacheKey(localizedPath, cachePolicy, sessionCacheNamespace()) : '';
 
   try {
     const response = await fetch(apiUrl(localizedPath), {
       ...init,
+      credentials: 'include',
       headers,
       signal: controller.signal
     });
@@ -209,11 +279,11 @@ export async function request<T>(path: string, init: RequestInit = {}, bearerTok
       throw apiErrorFromResponse(response.status, body, {
         path,
         language,
-        token,
         bearerToken,
         dispatchSaveError: method !== 'GET'
       });
     }
+    rememberCsrfToken(body);
     if (cachePolicy) void writeCachedJson(cacheKey, body, cachePolicy);
     return body as T;
   } catch (error) {
@@ -252,12 +322,14 @@ export async function request<T>(path: string, init: RequestInit = {}, bearerTok
  * d'obtenir l'avancement réel d'un téléversement côté navigateur).
  */
 function uploadWithProgress<T>(path: string, body: FormData, onProgress: (percent: number) => void): Promise<T> {
-  const token = getAuthToken();
+  clearLegacyAuthTokens();
   const language = window.location.pathname.match(/^\/(ar|en|fr)(?:\/|$)/)?.[1] || 'ar';
   return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', apiUrl(path));
-    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.withCredentials = true;
+    const csrf = currentCsrfToken();
+    if (csrf) xhr.setRequestHeader(CSRF_HEADER, csrf);
     xhr.setRequestHeader('Accept-Language', language);
     xhr.timeout = UPLOAD_TIMEOUT_MS;
     xhr.upload.onprogress = (event) => {
@@ -275,7 +347,7 @@ function uploadWithProgress<T>(path: string, body: FormData, onProgress: (percen
         resolve(parsed as T);
         return;
       }
-      reject(apiErrorFromResponse(xhr.status, parsed, { path, language, token }));
+      reject(apiErrorFromResponse(xhr.status, parsed, { path, language }));
     };
     xhr.onerror = () => reject(new Error('Le téléversement a échoué. Vérifiez votre connexion et réessayez.'));
     xhr.ontimeout = () => reject(new Error('Le téléversement prend plus de temps que prévu. Vérifiez votre connexion et réessayez.'));
@@ -284,18 +356,21 @@ function uploadWithProgress<T>(path: string, body: FormData, onProgress: (percen
 }
 
 async function requestBlob(path: string): Promise<Blob> {
-  const token = getAuthToken();
+  clearLegacyAuthTokens();
   const headers = new Headers();
   headers.set('Accept-Language', window.location.pathname.match(/^\/(ar|en|fr)(?:\/|$)/)?.[1] || 'ar');
-  if (token) headers.set('Authorization', `Bearer ${token}`);
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetch(apiUrl(path), { headers, signal: controller.signal });
+    const response = await fetch(apiUrl(path), {
+      credentials: 'include',
+      headers,
+      signal: controller.signal
+    });
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
-      if (response.status === 401 && getAuthToken()) notifyExpiredSession();
+      if (response.status === 401 && hasSessionHint()) notifyExpiredSession();
       throw new ApiError(
         body.message || `Erreur API (${response.status}).`,
         body.code,

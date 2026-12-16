@@ -93,17 +93,21 @@ export async function login(page: Page, email: string, password = QA_DATA.passwo
 export const ADMIN_ORIGIN = 'http://127.0.0.1:5174';
 export const PUBLIC_ORIGIN = 'http://127.0.0.1:5173';
 
-/** Reads the JWT stored by a saved Playwright state file (for API-side checks). */
+/** Reads the session cookie from a saved Playwright state file (for API-side checks). */
 export function tokenFromState(role: string, app: 'admin' | 'public' = 'admin'): string {
   const file = path.join(QA_DIR, 'state', app === 'admin' ? `admin-${role}.json` : `${role}-public.json`);
   const state = JSON.parse(fs.readFileSync(file, 'utf8')) as {
-    origins: Array<{ origin: string; localStorage: Array<{ name: string; value: string }> }>;
+    cookies?: Array<{ name: string; value: string }>;
+    origins?: Array<{ origin: string; localStorage: Array<{ name: string; value: string }> }>;
   };
-  for (const origin of state.origins) {
+  const cookie = state.cookies?.find((item) => item.name === 'stories_sid');
+  if (cookie) return cookie.value;
+  // Compatibilité avec les anciens états enregistrés avant la migration cookie.
+  for (const origin of state.origins || []) {
     const entry = origin.localStorage.find((item) => item.name === 'storiesToken');
     if (entry) return entry.value;
   }
-  throw new Error(`Aucun token dans ${file}`);
+  throw new Error(`Aucun jeton de session dans ${file}`);
 }
 
 export async function adminLogin(page: Page, email: string, password = QA_DATA.password) {

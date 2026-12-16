@@ -148,6 +148,7 @@ const corsAllowedHeaders = [
   'Content-Type',
   'Accept',
   'Accept-Language',
+  'X-CSRF-Token',
   'X-Request-Id',
   'Idempotency-Key'
 ];
@@ -163,15 +164,21 @@ app.use(cors((req, callback) => {
   const requestOrigin = req.header('Origin');
   // Sans Origin (client non navigateur), aucun en-tête CORS n'est nécessaire :
   // surtout pas `*`, que `origin: true` renverrait ici.
-  if (!requestOrigin) return callback(null, { ...corsStaticOptions, origin: false });
+  if (!requestOrigin) {
+    return callback(null, { ...corsStaticOptions, origin: false, credentials: false });
+  }
   const isAdminApi = req.path.startsWith('/api/admin') || req.path.startsWith('/api/v1/admin');
-  const isIdentity = req.path === '/api/v1/auth/me';
+  const isIdentity = req.path === '/api/v1/auth/me' || req.path === '/api/v1/auth/logout';
   const allowed = isAdminApi
     ? adminOrigins.includes(requestOrigin)
     : isIdentity
       ? clientOrigins.includes(requestOrigin) || adminOrigins.includes(requestOrigin)
       : clientOrigins.includes(requestOrigin);
-  callback(null, { ...corsStaticOptions, origin: allowed ? requestOrigin : false });
+  callback(null, {
+    ...corsStaticOptions,
+    origin: allowed ? requestOrigin : false,
+    credentials: allowed
+  });
 }));
 app.use((req, res, next) => {
   if (req.url === '/api/admin' || req.url.startsWith('/api/admin/')) {

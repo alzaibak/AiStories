@@ -29,6 +29,7 @@ test('l’API applique les en-têtes de sécurité et limite CORS aux origines a
   });
   assert.equal(allowedResponse.status, 200);
   assert.equal(allowedResponse.headers.get('access-control-allow-origin'), allowedOrigin);
+  assert.equal(allowedResponse.headers.get('access-control-allow-credentials'), 'true');
   assert.equal(allowedResponse.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(allowedResponse.headers.get('x-powered-by'), null);
 
@@ -71,6 +72,7 @@ test('l’API applique les en-têtes de sécurité et limite CORS aux origines a
   });
   assert.equal(rejectedResponse.status, 200);
   assert.equal(rejectedResponse.headers.get('access-control-allow-origin'), null);
+  assert.equal(rejectedResponse.headers.get('access-control-allow-credentials'), null);
 });
 
 test('chaque route documentée est montée et renvoie autre chose qu’une route inconnue', async (context) => {

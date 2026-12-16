@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api, clearAuthToken } from '@/lib/api';
+import { api, clearAuthState } from '@/lib/api';
 import {
   clearHttpCache, clearPrivateCache, jsonCacheKey, readCachedJson, writeCachedJson
 } from '@/lib/offline/cache';
@@ -11,7 +11,8 @@ const policy = { ttlMs: DAY, scope: 'public' as const };
 const privatePolicy = { ttlMs: DAY, scope: 'private' as const };
 
 beforeEach(async () => {
-  clearAuthToken();
+  clearAuthState();
+  localStorage.clear();
   await clearHttpCache();
 });
 

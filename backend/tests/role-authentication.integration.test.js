@@ -165,13 +165,15 @@ async function boot() {
   const server = await listen(http.createServer(app));
   const baseUrl = `http://127.0.0.1:${server.address().port}/api/v1`;
 
-  async function request(method, path, { token, body } = {}) {
+  async function request(method, path, { token, body, cookie, headers = {} } = {}) {
     const response = await fetch(`${baseUrl}${path}`, {
       method,
       headers: {
         'Accept-Language': 'fr',
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(cookie ? { Cookie: cookie } : {}),
+        ...headers
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(20000)
@@ -242,6 +244,23 @@ async function boot() {
 
 const ready = boot();
 
+function responseCookies(response) {
+  return response.headers.raw?.['set-cookie'] || [];
+}
+
+function findCookie(cookies, name) {
+  return cookies.find((cookie) => cookie.startsWith(`${name}=`)) || null;
+}
+
+function cookieValue(cookie) {
+  const pair = cookie.split(';')[0];
+  return decodeURIComponent(pair.slice(pair.indexOf('=') + 1));
+}
+
+function cookieHeader(cookies) {
+  return cookies.map((cookie) => cookie.split(';')[0]).join('; ');
+}
+
 test.beforeEach(async () => {
   const env = await ready;
   await env.truncate();
@@ -252,7 +271,7 @@ test.after(async () => {
   await env.close();
 });
 
-test('un login lecteur renvoie le profil public, un jeton et écrit l’audit LOGIN', async () => {
+test('un login lecteur pose un cookie HttpOnly et un jeton CSRF sans exposer le JWT', async () => {
   const env = await ready;
   const reader = await env.createReader({ email: 'amina@exemple.test' });
 
@@ -267,8 +286,21 @@ test('un login lecteur renvoie le profil public, un jeton et écrit l’audit LO
   assert.equal(response.data.user.status, 'ACTIVE');
   assert.equal(response.data.user.passwordHash, undefined, 'aucun hash ne fuit');
   assert.equal(response.data.user.tokenVersion, undefined, 'aucune version de jeton ne fuit');
+  assert.equal(response.data.token, undefined, 'le JWT de session n’est pas exposé au JavaScript');
 
-  const claims = jwt.verify(response.data.token, JWT_SECRET);
+  const cookies = responseCookies(response);
+  const sessionCookie = findCookie(cookies, 'stories_sid');
+  const csrfCookie = findCookie(cookies, 'stories_csrf');
+  assert.ok(sessionCookie, 'cookie de session posé');
+  assert.ok(csrfCookie, 'cookie CSRF posé');
+  assert.match(sessionCookie, /;\s*HttpOnly/i);
+  assert.match(sessionCookie, /;\s*Path=\//i);
+  assert.match(sessionCookie, /;\s*SameSite=Lax/i);
+  assert.doesNotMatch(csrfCookie, /;\s*HttpOnly/i, 'le jeton CSRF reste lisible par le client');
+  assert.match(csrfCookie, /;\s*SameSite=Lax/i);
+  assert.equal(response.data.csrfToken, cookieValue(csrfCookie));
+
+  const claims = jwt.verify(cookieValue(sessionCookie), JWT_SECRET);
   assert.equal(claims.id, reader.id);
   assert.equal(claims.role, 'READER');
   assert.equal(claims.aud, 'client');
@@ -546,7 +578,9 @@ test('la réinitialisation par code change le mot de passe, monte tokenVersion e
     body: { email: 'reset@exemple.test', password: RESET_PASSWORD }
   });
   assert.equal(newPassword.status, 200);
-  assert.equal(jwt.verify(newPassword.data.token, JWT_SECRET).tokenVersion, 1);
+  const newSession = findCookie(responseCookies(newPassword), 'stories_sid');
+  assert.ok(newSession);
+  assert.equal(jwt.verify(cookieValue(newSession), JWT_SECRET).tokenVersion, 1);
 });
 
 test('changer son mot de passe invalide le jeton existant et refuse un rôle admin', async () => {
@@ -584,12 +618,15 @@ test('changer son mot de passe invalide le jeton existant et refuse un rôle adm
     body: { email: 'change@exemple.test', password: CHANGED_PASSWORD }
   });
   assert.equal(login.status, 200);
-  assert.equal(jwt.verify(login.data.token, JWT_SECRET).tokenVersion, 1);
+  const loginSession = findCookie(responseCookies(login), 'stories_sid');
+  assert.ok(loginSession);
+  assert.equal(jwt.verify(cookieValue(loginSession), JWT_SECRET).tokenVersion, 1);
 
-  const me = await env.request('GET', '/auth/me', { token: login.data.token });
+  const me = await env.request('GET', '/auth/me', { cookie: cookieHeader(responseCookies(login)) });
   assert.equal(me.status, 200);
   assert.equal(me.data.user.id, reader.id);
   assert.deepEqual(me.data.subscriptions, []);
+  assert.ok(me.data.csrfToken, 'le jeton CSRF est rappelé pour la session courante');
 
   const admin = await env.createAdmin('ADMIN', { email: 'admin-change@exemple.test' });
   const adminToken = env.tokenFor(admin);
@@ -602,6 +639,112 @@ test('changer son mot de passe invalide le jeton existant et refuse un rôle adm
   await admin.reload();
   assert.equal(admin.tokenVersion, 0);
   assert.equal(await env.verifyPassword(READER_PASSWORD, admin.passwordHash), true);
+});
+
+test('une session par cookie authentifie /auth/me et exige le jeton CSRF sur les mutations', async () => {
+  const env = await ready;
+  const reader = await env.createReader({ email: 'cookie@exemple.test' });
+  const login = await env.request('POST', '/auth/login', {
+    body: { email: reader.email, password: READER_PASSWORD }
+  });
+  assert.equal(login.status, 200);
+  const cookies = responseCookies(login);
+  const cookie = cookieHeader(cookies);
+  const csrf = cookieValue(findCookie(cookies, 'stories_csrf'));
+
+  const me = await env.request('GET', '/auth/me', { cookie });
+  assert.equal(me.status, 200, JSON.stringify(me.data));
+  assert.equal(me.data.user.id, reader.id);
+  assert.equal(me.data.csrfToken, csrf);
+
+  const body = { currentPassword: READER_PASSWORD, newPassword: CHANGED_PASSWORD };
+  const withoutCsrf = await env.request('POST', '/auth/password/change', { cookie, body });
+  assert.equal(withoutCsrf.status, 403);
+  assert.equal(withoutCsrf.data.code, 'CSRF_INVALID');
+
+  const wrongCsrf = await env.request('POST', '/auth/password/change', {
+    cookie,
+    body,
+    headers: { 'X-CSRF-Token': 'mauvais-jeton' }
+  });
+  assert.equal(wrongCsrf.status, 403);
+  assert.equal(wrongCsrf.data.code, 'CSRF_INVALID');
+
+  const changed = await env.request('POST', '/auth/password/change', {
+    cookie,
+    body,
+    headers: { 'X-CSRF-Token': csrf }
+  });
+  assert.equal(changed.status, 200, JSON.stringify(changed.data));
+  const cleared = responseCookies(changed);
+  for (const name of ['stories_sid', 'stories_csrf']) {
+    const line = findCookie(cleared, name);
+    assert.ok(line, `${name} doit être effacé`);
+    assert.match(line, /^[^=]+=;/);
+    assert.match(line, /Expires=Thu, 01 Jan 1970/i);
+  }
+  const fresh = await env.models.User.findByPk(reader.id);
+  assert.equal(fresh.tokenVersion, 1);
+  const stale = await env.request('GET', '/auth/me', { cookie });
+  assert.equal(stale.status, 401);
+});
+
+test('la déconnexion efface les cookies de session et exige le jeton CSRF', async () => {
+  const env = await ready;
+  const reader = await env.createReader({ email: 'logout@exemple.test' });
+  const login = await env.request('POST', '/auth/login', {
+    body: { email: reader.email, password: READER_PASSWORD }
+  });
+  const cookies = responseCookies(login);
+  const cookie = cookieHeader(cookies);
+  const csrf = cookieValue(findCookie(cookies, 'stories_csrf'));
+
+  const refused = await env.request('POST', '/auth/logout', { cookie, body: {} });
+  assert.equal(refused.status, 403);
+  assert.equal(refused.data.code, 'CSRF_INVALID');
+
+  const loggedOut = await env.request('POST', '/auth/logout', {
+    cookie,
+    headers: { 'X-CSRF-Token': csrf }
+  });
+  assert.equal(loggedOut.status, 204);
+  const cleared = responseCookies(loggedOut);
+  for (const name of ['stories_sid', 'stories_csrf']) {
+    const line = findCookie(cleared, name);
+    assert.ok(line);
+    assert.match(line, /^[^=]+=;/);
+  }
+});
+
+test('la connexion administrateur par code pose le cookie de session HttpOnly', async () => {
+  const env = await ready;
+  const admin = await env.createAdmin('SUPER_ADMIN', { email: 'cookie-admin@exemple.test' });
+
+  const requested = await env.request('POST', '/admin/auth/login', {
+    body: { email: admin.email, password: READER_PASSWORD }
+  });
+  assert.equal(requested.status, 202);
+  const mail = env.outbox.filter((entry) => entry.type === 'code' && entry.purpose === 'ADMIN_LOGIN').at(-1);
+  assert.ok(mail);
+
+  const verified = await env.request('POST', '/admin/auth/verify-code', {
+    body: { email: admin.email, code: mail.code }
+  });
+  assert.equal(verified.status, 200, JSON.stringify(verified.data));
+  assert.equal(verified.data.token, undefined);
+  assert.equal(verified.data.user.id, admin.id);
+  const cookies = responseCookies(verified);
+  const sessionCookie = findCookie(cookies, 'stories_sid');
+  assert.ok(sessionCookie);
+  assert.match(sessionCookie, /;\s*HttpOnly/i);
+  assert.match(sessionCookie, /;\s*SameSite=Lax/i);
+  const claims = jwt.verify(cookieValue(sessionCookie), JWT_SECRET);
+  assert.equal(claims.aud, 'admin');
+  assert.equal(verified.data.csrfToken, cookieValue(findCookie(cookies, 'stories_csrf')));
+
+  const list = await env.request('GET', '/admin/users', { cookie: cookieHeader(cookies) });
+  assert.equal(list.status, 200, JSON.stringify(list.data));
+  assert.ok(list.data.some((user) => user.id === admin.id));
 });
 
 test('tokenVersion invalide une session périmée', async () => {

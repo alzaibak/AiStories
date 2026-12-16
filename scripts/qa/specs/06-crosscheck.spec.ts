@@ -1,7 +1,7 @@
 import { test } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ADMIN_ORIGIN, attachDiagnostics, QA_DATA, QA_DIR } from '../helpers';
+import { ADMIN_ORIGIN, attachDiagnostics, QA_DATA, QA_DIR, tokenFromState } from '../helpers';
 
 const LOG = path.join(QA_DIR, 'artifacts', 'crosscheck.log');
 function log(line: string) {
@@ -84,7 +84,7 @@ test.describe('admin: cohérence des écrans', () => {
     page.on('dialog', (dialog) => dialog.accept());
     const diagnostics = attachDiagnostics(page);
     await page.goto(`${ADMIN_ORIGIN}/ar/admin/content/stories/new`, { waitUntil: 'networkidle' });
-    const token = await page.evaluate(() => localStorage.getItem('storiesToken'));
+    const token = tokenFromState('superadmin', 'admin');
     const response = await page.request.get(`${ADMIN_ORIGIN}/api/v1/admin/content/stories?lang=ar`, {
       headers: { Authorization: `Bearer ${token}` }
     });

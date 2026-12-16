@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { ApiError, api, clearAuthToken, getAuthToken, setAuthToken, type PlatformUser, type ReaderSubscription } from '@/lib/api';
+import { ApiError, api, clearAuthState, type PlatformUser, type ReaderSubscription } from '@/lib/api';
 import { clearPrivateCache } from '@/lib/offline/cache';
 import { activeSubscription } from '@/lib/subscription';
 
@@ -54,7 +54,7 @@ interface AuthContextValue {
   requestReaderRegistrationCode: (email: string, language: 'ar' | 'en' | 'fr') => Promise<string>;
   verifyReaderRegistrationCode: (email: string, code: string) => Promise<string>;
   registerReader: (data: { firstName: string; lastName: string; email: string; password: string; language: 'ar' | 'en' | 'fr' }, verificationToken: string) => Promise<string>;
-  logout: () => void;
+  logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
   /** The plan that currently opens paid content, if any. */
   subscription: ReaderSubscription | null;
@@ -70,14 +70,8 @@ export function StoryAuthProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
 
   const refreshUser = async () => {
-    const token = getAuthToken();
-    if (!token) {
-      setUser(null);
-      setIsLoading(false);
-      return;
-    }
     try {
-      const response = await api.get<{ user: PlatformUser; subscriptions?: ReaderSubscription[] }>('/auth/me');
+      const response = await api.get<{ user: PlatformUser; subscriptions?: ReaderSubscription[]; csrfToken?: string }>('/auth/me');
       const nextUser = { ...response.user, subscriptions: response.subscriptions || [] };
       setUser(nextUser);
       writeUserSnapshot(nextUser);
@@ -85,7 +79,7 @@ export function StoryAuthProvider({ children }: { children: ReactNode }) {
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 401) {
         // Only the server can prove the session is over.
-        clearAuthToken();
+        clearAuthState();
         clearUserSnapshot();
         void clearPrivateCache();
         setUser(null);
@@ -108,7 +102,7 @@ export function StoryAuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const handleExpiredSession = () => {
-      clearAuthToken();
+      clearAuthState();
       clearUserSnapshot();
       void clearPrivateCache();
       setUser(null);
@@ -123,8 +117,7 @@ export function StoryAuthProvider({ children }: { children: ReactNode }) {
   }, [location.pathname, navigate]);
 
   const login = async (email: string, password: string) => {
-    const response = await api.post<{ user: PlatformUser; token: string }>('/auth/login', { email, password });
-    setAuthToken(response.token);
+    const response = await api.post<{ user: PlatformUser; csrfToken?: string }>('/auth/login', { email, password });
     setUser(response.user);
     setError(null);
     await refreshUser();
@@ -167,8 +160,7 @@ export function StoryAuthProvider({ children }: { children: ReactNode }) {
   };
 
   const verifyAdminCode = async (email: string, code: string) => {
-    const response = await api.post<{ user: PlatformUser; token: string }>('/admin/auth/verify-code', { email, code });
-    setAuthToken(response.token);
+    const response = await api.post<{ user: PlatformUser; csrfToken?: string }>('/admin/auth/verify-code', { email, code });
     setUser(response.user);
     setError(null);
     await refreshUser();
@@ -192,13 +184,17 @@ export function StoryAuthProvider({ children }: { children: ReactNode }) {
     return response.message;
   };
 
-  const logout = () => {
-    clearAuthToken();
+  const logout = async () => {
+    const request = api.post('/auth/logout', {}).catch(() => {
+      /* The local session is cleared even if the network is unavailable. */
+    });
+    clearAuthState();
     clearUserSnapshot();
     setUser(null);
     setError(null);
     // Private cached pages must not outlive the session on this device.
     void clearPrivateCache();
+    await request;
   };
 
   const subscription = useMemo(() => activeSubscription(user), [user]);

@@ -53,14 +53,15 @@ test('le CORS n’annonce que les méthodes et en-têtes nécessaires', async (c
     headers: {
       origin,
       'access-control-request-method': 'POST',
-      'access-control-request-headers': 'authorization, content-type, idempotency-key'
+      'access-control-request-headers': 'authorization, content-type, idempotency-key, x-csrf-token'
     }
   });
   assert.equal(preflight.status, 204);
   assert.equal(preflight.headers.get('access-control-allow-origin'), origin);
+  assert.equal(preflight.headers.get('access-control-allow-credentials'), 'true');
   assert.equal(preflight.headers.get('access-control-max-age'), '600');
   const allowedHeaders = preflight.headers.get('access-control-allow-headers').toLowerCase();
-  for (const header of ['authorization', 'content-type', 'idempotency-key']) {
+  for (const header of ['authorization', 'content-type', 'idempotency-key', 'x-csrf-token']) {
     assert.ok(allowedHeaders.includes(header), `${header} doit être autorisé`);
   }
   const allowedMethods = preflight.headers.get('access-control-allow-methods');

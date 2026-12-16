@@ -3,8 +3,8 @@ const jwt = require('jsonwebtoken');
 const crypto = require('node:crypto');
 const { User, EmailAuthChallenge, Subscription, Plan, AdminPasswordReset } = require('../models');
 const { hashPassword, hashPrivilegedPassword, verifyPassword } = require('../utils/security');
-const { createSessionToken } = require('../utils/sessionToken');
-const { authenticate, allowRoles } = require('../middleware/authorization');
+const { authenticate, allowRoles, requireCsrfForCookieAuth } = require('../middleware/authorization');
+const { setSessionCookies, clearSessionCookies, getCsrfCookie } = require('../utils/sessionCookies');
 const {
   validateBody,
   readerRegistrationSchema,
@@ -417,12 +417,17 @@ router.post('/auth/login', validateBody(loginSchema), async (req, res, next) => 
       user.loginLockedUntil = null;
       await user.save();
     }
-    const token = createSessionToken(user);
+    const csrfToken = setSessionCookies(req, res, user);
     await recordAudit({ actor: user, ip: req.ip }, 'LOGIN', 'User', user.id);
-    res.json({ user: publicUser(user), token });
+    res.json({ user: publicUser(user), csrfToken });
   } catch (error) {
     next(error);
   }
+});
+
+router.post('/auth/logout', requireCsrfForCookieAuth, (req, res) => {
+  clearSessionCookies(req, res);
+  res.status(204).end();
 });
 
 router.post('/auth/password/request-code', validateBody(passwordResetRequestSchema), async (req, res, next) => {
@@ -507,6 +512,7 @@ router.post('/auth/password/change', authenticate, validateBody(publicPasswordCh
     req.user.tokenVersion = (req.user.tokenVersion || 0) + 1;
     await req.user.save();
     await recordAudit(req, 'PASSWORD_CHANGED', 'User', req.user.id);
+    clearSessionCookies(req, res);
     res.json({ message: 'Le mot de passe a été modifié. Reconnectez-vous.' });
   } catch (error) {
     next(error);
@@ -565,6 +571,7 @@ router.post('/auth/password/reset', validateBody(passwordResetSchema), async (re
     await challenge.save({ transaction });
     await transaction.commit();
     await recordAudit({ actor: user, ip: req.ip }, 'PASSWORD_RESET', 'User', user.id);
+    clearSessionCookies(req, res);
     return res.json({ message: 'Votre mot de passe a été modifié. Vous pouvez vous connecter.' });
   } catch (error) {
     if (transaction && !transaction.finished) await transaction.rollback();
@@ -880,9 +887,9 @@ router.post('/admin/auth/verify-code', validateBody(verificationSchema), async (
     result.challenge.consumedAt = new Date();
     await result.challenge.save({ transaction });
     await transaction.commit();
-    const token = createSessionToken(user);
+    const csrfToken = setSessionCookies(req, res, user);
     await recordAudit({ actor: user, ip: req.ip }, 'ADMIN_LOGIN', 'User', user.id);
-    res.json({ user: publicUser(user), token });
+    res.json({ user: publicUser(user), csrfToken });
   } catch (error) {
     if (transaction && !transaction.finished) await transaction.rollback();
     next(error);
@@ -944,6 +951,7 @@ router.post('/admin/superadmin/change-password', authenticate, allowRoles('SUPER
     req.user.tokenVersion = (req.user.tokenVersion || 0) + 1;
     await req.user.save();
     await recordAudit(req, 'SUPERADMIN_PASSWORD_CHANGED', 'User', req.user.id);
+    clearSessionCookies(req, res);
     try {
       const copy = localizedCopy(ADMIN_CHANGED_COPY, req.user.language);
       const message = composeEmail({
@@ -1051,6 +1059,7 @@ router.post('/admin/auth/reset-password', validateBody(adminPasswordResetComplet
     await reset.save({ transaction });
     await transaction.commit();
     await recordAudit({ actor: target, ip: req.ip }, 'ADMIN_PASSWORD_RESET_COMPLETED', 'User', target.id);
+    clearSessionCookies(req, res);
     res.json({ message: 'Mot de passe défini. Connectez-vous sur le portail administrateur.' });
   } catch (error) {
     if (transaction && !transaction.finished) await transaction.rollback();
@@ -1066,8 +1075,10 @@ router.get('/auth/me', authenticate, async (req, res, next) => {
       attributes: ['id', 'planId', 'status', 'startedAt', 'expiresAt', 'gracePeriodEndsAt', 'cancelAtPeriodEnd', 'stripeSubscriptionId', 'createdAt'],
       order: [['createdAt', 'DESC']]
     });
+    const csrfToken = getCsrfCookie(req);
     res.json({
       user: publicUser(req.user),
+      ...(csrfToken ? { csrfToken } : {}),
       // Never expose an attempt that was never paid: it is not a subscription
       // the reader can manage, and showing it looked like a stuck "pending".
       subscriptions: subscriptions

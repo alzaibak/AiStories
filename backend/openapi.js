@@ -169,6 +169,7 @@ const paths = {
     post: operation('Vérifier l’adresse e-mail d’un compte client', { publicAccess: true, body: true })
   },
   '/auth/me': { get: operation('Lire le compte connecté') },
+  '/auth/logout': { post: operation('Fermer la session courante', { publicAccess: true }) },
   '/collections': { get: operation('Lister les collections publiées', { publicAccess: true }) },
   '/collections/{slug}': {
     get: operation('Lire une collection et ses histoires publiées', { publicAccess: true, params: [{ name: 'slug' }] })
@@ -377,9 +378,10 @@ module.exports = {
   servers: [{ url: '/api/v1' }],
   components: {
     securitySchemes: {
-      bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' }
+      bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+      cookieAuth: { type: 'apiKey', in: 'cookie', name: 'stories_sid' }
     }
   },
-  security: [{ bearerAuth: [] }],
+  security: [{ bearerAuth: [] }, { cookieAuth: [] }],
   paths
 };

@@ -177,8 +177,8 @@ Navigateur /fr/register
    │ POST /reader/auth/register/verify-code {email, code}
    │◄────────────── OK (hash comparé à OTP_HASH_SECRET)
    │ POST /reader/auth/register {prénom, nom, mot de passe, code}
-   ├──────────────► User(role=READER, status=ACTIVE) + JWT
-   └ localStorage `storiesToken` → Authorization: Bearer
+   ├──────────────► User(role=READER, status=ACTIVE)
+   └ connexion : cookie HttpOnly `stories_sid` + jeton CSRF `X-CSRF-Token`
 ```
 
 **B. Connexions**
