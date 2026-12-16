@@ -115,4 +115,63 @@ describe('accès à la création de livre', () => {
     expect(container?.textContent).toContain('Ajouter un livre dans ses langues');
     expect(container?.querySelector('form')).not.toBeNull();
   });
+
+  it('désactive le prix et l’upload PDF pour un éditeur et annonce le brouillon à 0 € sans PDF', async () => {
+    auth.role = 'EDITOR';
+    await renderAt('/fr/admin/shop/books/new');
+
+    expect(container?.textContent).toContain('Ce livre sera enregistré en brouillon à 0 € et sans fichier PDF.');
+    expect(container?.textContent).toContain('Le téléversement de PDF est désactivé pour les éditeurs.');
+    expect(container?.textContent).toContain('Enregistrer comme brouillon');
+
+    const priceInput = container?.querySelector<HTMLInputElement>('input[type="number"]');
+    expect(priceInput).not.toBeNull();
+    expect(priceInput?.disabled).toBe(true);
+    expect(priceInput?.value).toBe('0');
+
+    const pdfInputs = container?.querySelectorAll<HTMLInputElement>('input[type="file"][accept*="pdf"]') || [];
+    expect(pdfInputs.length).toBe(3);
+    for (const input of pdfInputs) expect(input.disabled).toBe(true);
+  });
+
+  it('laisse le prix et l’upload PDF actifs pour un administrateur', async () => {
+    await renderAt('/fr/admin/shop/books/new');
+
+    expect(container?.textContent).not.toContain('Ce livre sera enregistré en brouillon à 0 €');
+    const priceInput = container?.querySelector<HTMLInputElement>('input[type="number"]');
+    expect(priceInput?.disabled).toBe(false);
+    for (const input of container?.querySelectorAll<HTMLInputElement>('input[type="file"][accept*="pdf"]') || []) {
+      expect(input.disabled).toBe(false);
+    }
+  });
+
+  it('enregistre le livre d’un éditeur en brouillon à 0 € sans PDF puis revient à la liste', async () => {
+    auth.role = 'EDITOR';
+    apiMock.post.mockImplementation((path: string) => {
+      if (path === '/admin/content/books') return Promise.resolve({ id: 99 });
+      return Promise.resolve({});
+    });
+    await renderAt('/fr/admin/shop/books/new');
+
+    const titleInput = container?.querySelector<HTMLInputElement>('input[data-field="translations.ar.title"]');
+    expect(titleInput).not.toBeNull();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(titleInput, 'Livre éditeur');
+      titleInput?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      container?.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const createCall = apiMock.post.mock.calls.find(([path]) => path === '/admin/content/books');
+    expect(createCall).toBeDefined();
+    expect(createCall?.[1]).toMatchObject({ price: 0, digitalPrice: 0 });
+    expect(createCall?.[1]).not.toHaveProperty('previewFileKey');
+    expect(createCall?.[1]).not.toHaveProperty('bookFiles');
+    expect(createCall?.[1]).not.toHaveProperty('isPublished');
+    expect(apiMock.uploadFile).not.toHaveBeenCalled();
+    expect(container?.textContent).toContain('Livre existant');
+  });
 });
