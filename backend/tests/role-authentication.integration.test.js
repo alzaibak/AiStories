@@ -34,6 +34,8 @@ const RESET_PASSWORD = 'NouveauMotDePasse2026!';
 const CHANGED_PASSWORD = 'AutreMotDePasse2026!';
 const GENERIC_RESET_MESSAGE =
   'Si un compte actif et vérifié correspond à cette adresse, un code de réinitialisation lui a été envoyé.';
+const GENERIC_EMAIL_VERIFICATION_MESSAGE =
+  'Si cette adresse peut être vérifiée, un code vient d’être envoyé par e-mail.';
 
 function connectionOptions(database) {
   return {
@@ -284,7 +286,7 @@ test('un login lecteur renvoie le profil public, un jeton et écrit l’audit LO
   assert.ok(reader.emailVerifiedAt instanceof Date);
 });
 
-test('un login refusé ne délivre aucun jeton et ne laisse aucune trace', async () => {
+test('un login refusé ne délivre aucun jeton et ne journalise aucun LOGIN', async () => {
   const env = await ready;
   const unknown = await env.request('POST', '/auth/login', {
     body: { email: 'personne@exemple.test', password: READER_PASSWORD }
@@ -325,11 +327,49 @@ test('un login refusé ne délivre aucun jeton et ne laisse aucune trace', async
 
   await Promise.all([reader.reload(), admin.reload(), suspended.reload(), unverified.reload()]);
   assert.equal(reader.tokenVersion, 0);
+  assert.equal(reader.loginFailedAttempts, 1, 'un mot de passe faux est compté pour le lecteur');
+  assert.equal(reader.loginLockedUntil, null);
   assert.equal(admin.adminLoginFailedAttempts, 0, 'la connexion publique ne touche pas le compteur admin');
   assert.equal(admin.tokenVersion, 0);
   assert.equal(suspended.tokenVersion, 0);
   assert.equal(unverified.emailVerifiedAt, null);
   assert.equal(unverified.tokenVersion, 0);
+});
+
+test('un lecteur est verrouillé temporairement après cinq mots de passe faux', async () => {
+  const env = await ready;
+  const reader = await env.createReader({ email: 'verrou@exemple.test' });
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const response = await env.request('POST', '/auth/login', {
+      body: { email: reader.email, password: `MauvaisMotDePasse${attempt}!` }
+    });
+    assert.equal(response.status, 401);
+  }
+
+  await reader.reload();
+  assert.equal(reader.loginFailedAttempts, 0, 'le compteur repart à zéro après le verrouillage');
+  assert.ok(reader.loginLockedUntil instanceof Date);
+  assert.ok(new Date(reader.loginLockedUntil) > new Date());
+
+  const locked = await env.request('POST', '/auth/login', {
+    body: { email: reader.email, password: READER_PASSWORD }
+  });
+  assert.equal(locked.status, 429);
+  assert.match(locked.data.message, /verrouillé/);
+  assert.equal(locked.data.token, undefined);
+
+  await env.models.User.update(
+    { loginLockedUntil: new Date(Date.now() - 1000) },
+    { where: { id: reader.id } }
+  );
+  const unlocked = await env.request('POST', '/auth/login', {
+    body: { email: reader.email, password: READER_PASSWORD }
+  });
+  assert.equal(unlocked.status, 200);
+  await reader.reload();
+  assert.equal(reader.loginFailedAttempts, 0);
+  assert.equal(reader.loginLockedUntil, null);
 });
 
 test('le code de vérification e-mail est écrit en base, envoyé, puis consommé', async () => {
@@ -341,7 +381,7 @@ test('le code de vérification e-mail est écrit en base, envoyé, puis consomm�
   });
   assert.equal(requested.status, 202);
   assert.deepEqual(requested.data, {
-    message: 'Un code de vérification a été envoyé par e-mail.',
+    message: GENERIC_EMAIL_VERIFICATION_MESSAGE,
     retryAfterSeconds: 60,
     expiresInSeconds: 600
   });
@@ -370,13 +410,9 @@ test('le code de vérification e-mail est écrit en base, envoyé, puis consomm�
   const tooSoon = await env.request('POST', '/auth/email/request-code', {
     body: { email: 'verif@exemple.test', language: 'fr' }
   });
-  assert.equal(tooSoon.status, 429);
-  // La valeur dépend de la seconde où la seconde requête arrive (60 au plus,
-  // 59 sous charge) : on vérifie la fenêtre, pas la seconde exacte.
-  const retryAfter = Number(tooSoon.headers.get('retry-after'));
-  assert.ok(Number.isInteger(retryAfter) && retryAfter > 0 && retryAfter <= 60,
-    `Retry-After inattendu : ${retryAfter}`);
-  assert.match(tooSoon.data.message, /patienter/);
+  assert.equal(tooSoon.status, 202, 'un renvoi trop rapide reste une réponse générique');
+  assert.deepEqual(tooSoon.data, requested.data);
+  assert.equal(env.outbox.length, 1, 'aucun second e-mail');
   assert.equal(await env.models.EmailAuthChallenge.count(), 1, 'aucun second défi');
 
   const wrongCode = mail.code === '000000' ? '111111' : '000000';
@@ -408,17 +444,27 @@ test('le code de vérification e-mail est écrit en base, envoyé, puis consomm�
   const alreadyVerified = await env.request('POST', '/auth/email/request-code', {
     body: { email: 'verif@exemple.test', language: 'fr' }
   });
-  assert.equal(alreadyVerified.status, 409);
-  assert.deepEqual(alreadyVerified.data, { message: 'Cette adresse e-mail est déjà vérifiée.' });
+  assert.equal(alreadyVerified.status, 202);
+  assert.deepEqual(alreadyVerified.data, requested.data);
 
   const unknownAccount = await env.request('POST', '/auth/email/request-code', {
     body: { email: 'personne@exemple.test', language: 'fr' }
   });
-  assert.equal(unknownAccount.status, 400);
-  assert.deepEqual(unknownAccount.data, {
-    message: 'Impossible de démarrer la vérification de cette adresse.'
+  assert.equal(unknownAccount.status, 202);
+  assert.deepEqual(unknownAccount.data, requested.data);
+  assert.equal(env.outbox.length, 1, 'aucun e-mail pour un compte déjà vérifié ou inconnu');
+  assert.equal(await env.models.EmailAuthChallenge.count(), 1, 'aucun défi pour un compte déjà vérifié ou inconnu');
+
+  const unknownVerify = await env.request('POST', '/auth/email/verify-code', {
+    body: { email: 'personne@exemple.test', code: '000000' }
   });
-  assert.equal(await env.models.EmailAuthChallenge.count(), 1, 'aucun défi pour un compte inconnu');
+  assert.equal(unknownVerify.status, 400);
+  assert.deepEqual(unknownVerify.data, { message: 'Code incorrect.', codeStatus: 'invalid' });
+  const alreadyVerifiedVerify = await env.request('POST', '/auth/email/verify-code', {
+    body: { email: 'verif@exemple.test', code: '000000' }
+  });
+  assert.equal(alreadyVerifiedVerify.status, 400);
+  assert.deepEqual(alreadyVerifiedVerify.data, unknownVerify.data, 'même réponse pour un compte inconnu ou déjà vérifié');
 });
 
 test('la réinitialisation par code change le mot de passe, monte tokenVersion et refuse le rejeu', async () => {

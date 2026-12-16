@@ -101,6 +101,15 @@ const User = sequelize.define('User', {
     adminLockedUntil: {
         type: DataTypes.DATE,
         allowNull: true
+    },
+    loginFailedAttempts: {
+        type: DataTypes.INTEGER,
+        allowNull: false,
+        defaultValue: 0
+    },
+    loginLockedUntil: {
+        type: DataTypes.DATE,
+        allowNull: true
     }
 }, {
     tableName: 'users',

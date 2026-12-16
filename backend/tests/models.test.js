@@ -27,6 +27,8 @@ test('les comptes portent les rôles et attributs de la plateforme', () => {
     'tokenVersion', // 016
     'adminLoginFailedAttempts', // 016
     'adminLockedUntil', // 016
+    'loginFailedAttempts', // 065
+    'loginLockedUntil', // 065
     'emailPreferences', // 021
     'twoFactorEnabled', // 001
     'status' // 001

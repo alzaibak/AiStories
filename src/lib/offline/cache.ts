@@ -7,7 +7,7 @@
  * used as a namespace.
  */
 
-import { HTTP_STORE, readEntry, writeEntry, readKeys, deleteEntry, clearStore } from './db';
+import { HTTP_STORE, FILE_STORE, readEntry, writeEntry, readKeys, deleteEntry, clearStore } from './db';
 import { MAX_JSON_CACHE_BYTES, type CachePolicy } from './policy';
 
 /** Raised when a GET has no network and nothing usable on the device. */
@@ -60,10 +60,17 @@ export async function readCachedJson<T>(key: string, policy: CachePolicy): Promi
   return entry.value;
 }
 
-/** Drops every private copy; called on logout so the next account starts clean. */
+/**
+ * Drops every private copy; called on logout so the next account starts clean.
+ * Purchased e-books live in FILE_STORE and are private too: they must not
+ * outlive the session on a shared device.
+ */
 export async function clearPrivateCache(): Promise<void> {
   const keys = await readKeys(HTTP_STORE);
-  await Promise.all(keys.filter((key) => key.startsWith('p:')).map((key) => deleteEntry(HTTP_STORE, key)));
+  await Promise.all([
+    ...keys.filter((key) => key.startsWith('p:')).map((key) => deleteEntry(HTTP_STORE, key)),
+    clearStore(FILE_STORE)
+  ]);
 }
 
 /** Drops the whole HTTP cache, public entries included. */

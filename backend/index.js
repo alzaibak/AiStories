@@ -37,8 +37,6 @@ app.set('trust proxy', require('./utils/trustProxy').resolveTrustProxy({
   nodeEnv: process.env.NODE_ENV
 }));
 
-const clientDevelopmentOrigins = ['http://localhost:8080', 'http://127.0.0.1:8080'];
-const adminDevelopmentOrigins = ['http://localhost:8081', 'http://127.0.0.1:8081'];
 /*
  * The Android and iOS apps are not web pages: the Capacitor WebView serves the
  * bundle from a local origin. Those two constants are fixed by the platform
@@ -47,15 +45,43 @@ const adminDevelopmentOrigins = ['http://localhost:8081', 'http://127.0.0.1:8081
  * gets a CORS error on every API call, even though the website works.
  */
 const nativeAppOrigins = ['https://localhost', 'capacitor://localhost'];
-const clientOrigins = [...new Set([
-  ...clientDevelopmentOrigins,
-  ...nativeAppOrigins,
-  ...(process.env.CLIENT_URL || process.env.CLIENT_DOMAIN || '').split(',').map((origin) => origin.trim()).filter(Boolean)
-])];
-const adminOrigins = [...new Set([
-  ...adminDevelopmentOrigins,
-  ...(process.env.ADMIN_URL || '').split(',').map((origin) => origin.trim()).filter(Boolean)
-])];
+
+function parseOrigins(value) {
+  return String(value || '').split(',').map((origin) => origin.trim()).filter(Boolean);
+}
+
+/*
+ * Les origines de développement ne sont autorisées qu'hors production : un
+ * serveur local ne doit jamais pouvoir appeler l'API de production depuis un
+ * navigateur. Les applications natives gardent leurs origines fixes.
+ */
+function resolveCorsOrigins({
+  nodeEnv = process.env.NODE_ENV,
+  clientUrl = process.env.CLIENT_URL,
+  clientDomain = process.env.CLIENT_DOMAIN,
+  adminUrl = process.env.ADMIN_URL
+} = {}) {
+  const development = nodeEnv !== 'production';
+  const clientDevelopmentOrigins = development
+    ? ['http://localhost:8080', 'http://127.0.0.1:8080']
+    : [];
+  const adminDevelopmentOrigins = development
+    ? ['http://localhost:8081', 'http://127.0.0.1:8081']
+    : [];
+  return {
+    clientOrigins: [...new Set([
+      ...clientDevelopmentOrigins,
+      ...nativeAppOrigins,
+      ...parseOrigins(clientUrl || clientDomain)
+    ])],
+    adminOrigins: [...new Set([
+      ...adminDevelopmentOrigins,
+      ...parseOrigins(adminUrl)
+    ])]
+  };
+}
+
+const { clientOrigins, adminOrigins } = resolveCorsOrigins();
 // HSTS : `HSTS_MAX_AGE` permet la montée progressive (300 s en préprod, puis
 // 180 j, puis 1 an — docs/securite-http.md § 3.6). `HSTS_INCLUDE_SUBDOMAINS=false`
 // retire les sous-domaines tant qu'ils ne sont pas tous servis en HTTPS.
@@ -281,7 +307,7 @@ app.get('/api/v1/health/backup', (req, res) => {
   });
 });
 
-// Rapports de violation CSP envoyés par le navigateur (CSP en Report-Only).
+// Rapports de violation CSP envoyés par le navigateur (CSP appliquée).
 app.use('/api/v1', require('./routes/cspReports'));
 
 app.use('/api/v1', require('./routes/emailPreferences'));
@@ -459,6 +485,7 @@ if (require.main === module) {
 
 module.exports = {
   app,
+  resolveCorsOrigins,
   KEEP_ALIVE_TIMEOUT_MS,
   createApiServer,
   startServer,

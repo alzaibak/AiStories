@@ -740,8 +740,10 @@ test('10.4 suppression en cascade : le fichier privé disparaît du disque', asy
 test('9.1 force brute sur la connexion : 429 après 10 tentatives', async () => {
   const statuses = [];
   for (let attempt = 0; attempt < 11; attempt += 1) {
+    // Adresses inconnues : on teste le limiteur par IP, pas le verrouillage
+    // par compte (couvert par le test d'intégration de l'authentification).
     const response = await api.request('POST', '/auth/login', {
-      body: { email: seed.users.b.email, password: `MauvaisMotDePasse${attempt}!` }
+      body: { email: `limite-login-${attempt}@example.test`, password: `MauvaisMotDePasse${attempt}!` }
     });
     statuses.push(response.status);
   }

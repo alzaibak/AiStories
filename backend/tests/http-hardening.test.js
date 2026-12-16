@@ -2,7 +2,9 @@ const fetch = require('./support/localFetch');
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { app } = require('../index');
+const fs = require('node:fs');
+const path = require('node:path');
+const { app, resolveCorsOrigins } = require('../index');
 
 async function startTestServer(context) {
   const server = app.listen(0, '127.0.0.1');
@@ -104,6 +106,37 @@ test('une requête sans Origin ne reçoit jamais Access-Control-Allow-Origin: *'
   const response = await fetch(`${apiUrl}/api/v1/health`);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('access-control-allow-origin'), null);
+});
+
+test('les en-têtes statiques appliquent la CSP au lieu de la laisser en Report-Only', () => {
+  for (const file of ['_headers', '_headers.admin']) {
+    const content = fs.readFileSync(path.join(__dirname, '..', '..', 'public', file), 'utf8');
+    assert.match(content, /^\s*Content-Security-Policy:/m, `${file} doit appliquer la CSP`);
+    assert.doesNotMatch(content, /Content-Security-Policy-Report-Only:/, `${file} ne doit plus être en Report-Only`);
+  }
+});
+
+test('les origines de développement ne sont pas autorisées en production', () => {
+  const production = resolveCorsOrigins({
+    nodeEnv: 'production',
+    clientUrl: 'https://www.example.test',
+    adminUrl: 'https://admin.example.test'
+  });
+  assert.equal(production.clientOrigins.includes('http://localhost:8080'), false);
+  assert.equal(production.clientOrigins.includes('http://127.0.0.1:8080'), false);
+  assert.equal(production.adminOrigins.includes('http://localhost:8081'), false);
+  assert.equal(production.adminOrigins.includes('http://127.0.0.1:8081'), false);
+  assert.ok(production.clientOrigins.includes('https://www.example.test'));
+  assert.ok(production.adminOrigins.includes('https://admin.example.test'));
+  assert.ok(production.clientOrigins.includes('https://localhost'), 'les applications natives gardent leur origine');
+
+  const development = resolveCorsOrigins({
+    nodeEnv: 'development',
+    clientUrl: 'https://www.example.test',
+    adminUrl: 'https://admin.example.test'
+  });
+  assert.ok(development.clientOrigins.includes('http://localhost:8080'));
+  assert.ok(development.adminOrigins.includes('http://localhost:8081'));
 });
 
 test('Swagger est fermé en production et reste ouvert hors production', async (context) => {

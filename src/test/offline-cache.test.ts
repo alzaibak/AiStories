@@ -42,13 +42,19 @@ describe('JSON cache', () => {
     await expect(readCachedJson(readerB, privatePolicy)).resolves.toBeUndefined();
   });
 
-  it('removes private copies on logout but keeps public content', async () => {
+  it('removes private copies and purchased e-books on logout but keeps public content', async () => {
     const publicKey = jsonCacheKey('/books?lang=ar', policy, null);
     const privateKey = jsonCacheKey('/me/library', privatePolicy, 'token-a');
     await writeCachedJson(publicKey, { books: [] }, policy);
     await writeCachedJson(privateKey, { ebooks: [] }, privatePolicy);
+    const blob = new Blob(['%PDF-1.4 private'], { type: 'application/pdf' });
+    await saveEbookOffline('private-book', blob, { title: 'Private', ownerId: 7, language: 'fr' });
+    await expect(getOfflineEbook('private-book', 7, 'fr')).resolves.not.toBeNull();
+
     await clearPrivateCache();
+
     await expect(readCachedJson(privateKey, privatePolicy)).resolves.toBeUndefined();
+    await expect(getOfflineEbook('private-book', 7, 'fr')).resolves.toBeNull();
     await expect(readCachedJson(publicKey, policy)).resolves.toEqual({ books: [] });
   });
 

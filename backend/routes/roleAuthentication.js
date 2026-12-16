@@ -42,12 +42,19 @@ const { composeEmail } = require('../utils/emailLayout');
 const { recordAudit } = require('../utils/audit');
 const { subscriptionIsActive } = require('../utils/contentAccess');
 
+const READER_LOCKOUT_THRESHOLD = 5;
+const READER_LOCKOUT_DURATION_MS = 15 * 60 * 1000;
+const GENERIC_EMAIL_VERIFICATION_MESSAGE =
+  'Si cette adresse peut être vérifiée, un code vient d’être envoyé par e-mail.';
+
 function publicUser(user) {
   const result = user.toJSON();
   delete result.passwordHash;
   delete result.tokenVersion;
   delete result.adminLoginFailedAttempts;
   delete result.adminLockedUntil;
+  delete result.loginFailedAttempts;
+  delete result.loginLockedUntil;
   return result;
 }
 
@@ -380,8 +387,21 @@ router.post('/auth/login', validateBody(loginSchema), async (req, res, next) => 
   try {
     const email = req.body.email.toLowerCase();
     const user = await User.findOne({ where: { email } });
-    if (!user || user.role !== 'READER' ||
-      user.status !== 'ACTIVE' || !await verifyPassword(req.body.password, user.passwordHash)) {
+    if (!user || user.role !== 'READER' || user.status !== 'ACTIVE') {
+      return res.status(401).json({ message: 'Identifiants invalides ou compte indisponible.' });
+    }
+    if (user.loginLockedUntil && new Date(user.loginLockedUntil) > new Date()) {
+      return res.status(429).json({
+        message: 'Compte temporairement verrouillé après plusieurs tentatives. Réessayez plus tard.'
+      });
+    }
+    if (!await verifyPassword(req.body.password, user.passwordHash)) {
+      user.loginFailedAttempts = (user.loginFailedAttempts || 0) + 1;
+      if (user.loginFailedAttempts >= READER_LOCKOUT_THRESHOLD) {
+        user.loginLockedUntil = new Date(Date.now() + READER_LOCKOUT_DURATION_MS);
+        user.loginFailedAttempts = 0;
+      }
+      await user.save();
       return res.status(401).json({ message: 'Identifiants invalides ou compte indisponible.' });
     }
     if (!user.emailVerifiedAt) {
@@ -391,6 +411,11 @@ router.post('/auth/login', validateBody(loginSchema), async (req, res, next) => 
         canResendCode: true,
         role: user.role
       });
+    }
+    if (user.loginFailedAttempts || user.loginLockedUntil) {
+      user.loginFailedAttempts = 0;
+      user.loginLockedUntil = null;
+      await user.save();
     }
     const token = createSessionToken(user);
     await recordAudit({ actor: user, ip: req.ip }, 'LOGIN', 'User', user.id);
@@ -550,27 +575,28 @@ router.post('/auth/password/reset', validateBody(passwordResetSchema), async (re
 router.post('/auth/email/request-code', validateBody(verificationRequestSchema), async (req, res, next) => {
   try {
     const user = await User.findOne({ where: { email: req.body.email.toLowerCase() } });
-    if (!user || user.role !== 'READER' || user.status !== 'ACTIVE') {
-      return res.status(400).json({ message: 'Impossible de démarrer la vérification de cette adresse.' });
+    if (user && user.role === 'READER' && user.status === 'ACTIVE' && !user.emailVerifiedAt) {
+      try {
+        await issueChallenge({
+          email: user.email,
+          role: user.role,
+          purpose: 'VERIFY_EMAIL',
+          language: req.body.language || user.language,
+          policy: READER_POLICY,
+          rejectExistingUser: false
+        });
+      } catch (error) {
+        // Un renvoi trop rapide ne doit pas révéler que le compte existe :
+        // la réponse reste la même que pour une adresse inconnue.
+        if (!error.retryAfter) throw error;
+      }
     }
-    if (user.emailVerifiedAt) {
-      return res.status(409).json({ message: 'Cette adresse e-mail est déjà vérifiée.' });
-    }
-    const result = await issueChallenge({
-      email: user.email,
-      role: user.role,
-      purpose: 'VERIFY_EMAIL',
-      language: req.body.language || user.language,
-      policy: READER_POLICY,
-      rejectExistingUser: false
-    });
     res.status(202).json({
-      message: 'Un code de vérification a été envoyé par e-mail.',
-      retryAfterSeconds: result.retryAfter,
+      message: GENERIC_EMAIL_VERIFICATION_MESSAGE,
+      retryAfterSeconds: RESEND_DELAY_SECONDS,
       expiresInSeconds: READER_POLICY.lifetimeMinutes * 60
     });
   } catch (error) {
-    if (error.retryAfter) res.set('Retry-After', String(error.retryAfter));
     next(error);
   }
 });
@@ -584,13 +610,9 @@ router.post('/auth/email/verify-code', validateBody(verificationSchema), async (
       transaction,
       lock: transaction.LOCK.UPDATE
     });
-    if (!user || user.role !== 'READER' || user.status !== 'ACTIVE') {
+    if (!user || user.role !== 'READER' || user.status !== 'ACTIVE' || user.emailVerifiedAt) {
       await transaction.rollback();
-      return res.status(400).json({ message: 'Code invalide ou compte indisponible.' });
-    }
-    if (user.emailVerifiedAt) {
-      await transaction.rollback();
-      return res.status(409).json({ message: 'Cette adresse e-mail est déjà vérifiée.' });
+      return responseForChallengeError(res, 'invalid');
     }
     const result = await consumeCode({
       email: user.email,
@@ -885,7 +907,7 @@ router.patch('/admin/auth/admins/:id/approval', authenticate, allowRoles('SUPER_
 router.get('/admin/users', authenticate, allowRoles('SUPER_ADMIN'), async (req, res, next) => {
   try {
     const users = await User.findAll({
-      attributes: { exclude: ['passwordHash', 'tokenVersion', 'adminLoginFailedAttempts', 'adminLockedUntil'] },
+      attributes: { exclude: ['passwordHash', 'tokenVersion', 'adminLoginFailedAttempts', 'adminLockedUntil', 'loginFailedAttempts', 'loginLockedUntil'] },
       order: [['createdAt', 'DESC']],
       limit: 500
     });

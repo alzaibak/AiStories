@@ -1,12 +1,12 @@
 'use strict';
 
 /**
- * Collecte des rapports CSP de la SPA (phase `Content-Security-Policy-Report-Only`).
+ * Collecte des rapports CSP de la SPA (politique `Content-Security-Policy`).
  *
  * Le navigateur envoie ici chaque violation, sans authentification. On ne
  * stocke rien : on journalise une ligne normalisée, nettoyée des paramètres
  * d'URL (jetons, e-mails) et bornée en taille, pour pouvoir corriger la
- * politique avant de la passer en mode appliqué.
+ * politique appliquée.
  */
 const express = require('express');
 const rateLimit = require('express-rate-limit');

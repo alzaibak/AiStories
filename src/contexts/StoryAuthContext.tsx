@@ -87,6 +87,7 @@ export function StoryAuthProvider({ children }: { children: ReactNode }) {
         // Only the server can prove the session is over.
         clearAuthToken();
         clearUserSnapshot();
+        void clearPrivateCache();
         setUser(null);
         setError(caught.message);
       } else {
