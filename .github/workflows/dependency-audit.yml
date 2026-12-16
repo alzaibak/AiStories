@@ -84,3 +84,19 @@ jobs:
           if [ "$production_status" -ne 0 ] || [ "$critical_status" -ne 0 ]; then
             exit 1
           fi
+
+  # Scan du diff de dépendances sur les pull requests (SCA léger) : bloque
+  # toute nouvelle vulnérabilité « high » ou « critical » introduite par la PR.
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    name: dependency-review (PR)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Analyser les changements de dépendances
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: never

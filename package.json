@@ -15,6 +15,7 @@
     "build:admin": "vite build --config vite.admin.config.ts",
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
+    "audit:dependencies": "node scripts/dependency-scan.cjs",
     "db:backup:all": "node scripts/backup-all.cjs",
     "db:backup:status": "node scripts/backup-status.cjs",
     "preview": "vite preview",
@@ -69,6 +70,6 @@
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.38.0",
     "vite": "^7.3.1",
-    "vitest": "^3.2.4"
+    "vitest": "^4.1.12"
   }
 }

@@ -10,7 +10,7 @@ audit.recordAudit = async () => {};
 emailQueue.enqueueTemplateEmails = async () => 0;
 
 const { app } = require('../index');
-const { Book, Collection, Story, StoryPart, StoryVideo, User } = require('../models');
+const { Book, Collection, MediaAsset, Story, StoryPart, StoryVideo, User } = require('../models');
 
 function startServer(context) {
   const server = app.listen(0, '127.0.0.1');
@@ -146,6 +146,120 @@ test('an admin can approve their own draft video without a second reviewer', asy
   assert.equal(response.status, 200, JSON.stringify(body));
   assert.equal(video.status, 'published');
   assert.equal(video.reviewedBy, 8);
+});
+
+test('a video backed by mediaAssetId can be submitted and published', async (context) => {
+  const previousSecret = process.env.JWT_SECRET_KEY;
+  process.env.JWT_SECRET_KEY = 'test-secret-for-media-video-review';
+  const originals = {
+    userFindByPk: User.findByPk,
+    videoFindByPk: StoryVideo.findByPk,
+    mediaFindByPk: MediaAsset.findByPk
+  };
+  const editor = {
+    id: 9,
+    role: 'EDITOR',
+    status: 'ACTIVE',
+    emailVerifiedAt: new Date(),
+    tokenVersion: 0,
+    mustChangePassword: false,
+    language: 'fr',
+    firstName: 'Éditeur',
+    lastName: 'Test'
+  };
+  const admin = {
+    id: 8,
+    role: 'ADMIN',
+    status: 'ACTIVE',
+    emailVerifiedAt: new Date(),
+    tokenVersion: 0,
+    mustChangePassword: false,
+    language: 'fr',
+    firstName: 'Admin',
+    lastName: 'Test'
+  };
+  const video = {
+    id: 11,
+    storyId: 5,
+    authorId: editor.id,
+    status: 'draft',
+    title: 'فيديو',
+    translations: { ar: { title: 'فيديو' } },
+    videoUrl: null,
+    mediaAssetId: 33,
+    depictionPolicyConfirmed: true,
+    save: async () => {}
+  };
+  const mediaAsset = {
+    id: 33,
+    storyId: 5,
+    mediaType: 'video',
+    storageKey: 'local/private-story-media/video-review-test',
+    metadata: {}
+  };
+  User.findByPk = async (id) => (Number(id) === editor.id ? editor : admin);
+  StoryVideo.findByPk = async () => video;
+  MediaAsset.findByPk = async (id) => (Number(id) === mediaAsset.id ? mediaAsset : null);
+
+  const server = await startServer(context);
+  context.after(() => {
+    User.findByPk = originals.userFindByPk;
+    StoryVideo.findByPk = originals.videoFindByPk;
+    MediaAsset.findByPk = originals.mediaFindByPk;
+    if (previousSecret === undefined) delete process.env.JWT_SECRET_KEY;
+    else process.env.JWT_SECRET_KEY = previousSecret;
+  });
+
+  const baseUrl = `http://127.0.0.1:${server.address().port}/api/v1/admin/content/videos/11`;
+  const editorToken = jwt.sign({ id: editor.id, role: 'EDITOR', status: 'ACTIVE', aud: 'admin', tokenVersion: 0, jti: `media-video-submit-${Math.random()}` }, process.env.JWT_SECRET_KEY);
+  const adminToken = jwt.sign({ id: admin.id, role: 'ADMIN', status: 'ACTIVE', aud: 'admin', tokenVersion: 0, jti: `media-video-review-${Math.random()}` }, process.env.JWT_SECRET_KEY);
+
+  mediaAsset.storyId = 99;
+  const wrongStory = await fetch(`${baseUrl}/submit-review`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${editorToken}`, 'content-type': 'application/json', 'accept-language': 'fr' },
+    body: '{}'
+  });
+  assert.equal(wrongStory.status, 409, 'un média rattaché à une autre histoire est refusé');
+  mediaAsset.storyId = 5;
+  mediaAsset.metadata = { uploadPending: true };
+  const pending = await fetch(`${baseUrl}/submit-review`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${editorToken}`, 'content-type': 'application/json', 'accept-language': 'fr' },
+    body: '{}'
+  });
+  assert.equal(pending.status, 409, 'un média dont le téléversement est en cours est refusé');
+  mediaAsset.metadata = {};
+  assert.equal(video.status, 'draft');
+
+  const submitted = await fetch(`${baseUrl}/submit-review`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${editorToken}`, 'content-type': 'application/json', 'accept-language': 'fr' },
+    body: '{}'
+  });
+  const submittedBody = await submitted.json();
+  assert.equal(submitted.status, 200, JSON.stringify(submittedBody));
+  assert.equal(video.status, 'in_review');
+
+  mediaAsset.storageKey = '';
+  const incompleteReview = await fetch(`${baseUrl}/review`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json', 'accept-language': 'fr' },
+    body: JSON.stringify({ decision: 'approved', comments: '' })
+  });
+  assert.equal(incompleteReview.status, 409, 'la publication exige aussi une source complète');
+  assert.equal(video.status, 'in_review');
+  mediaAsset.storageKey = 'local/private-story-media/video-review-test';
+
+  const approved = await fetch(`${baseUrl}/review`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json', 'accept-language': 'fr' },
+    body: JSON.stringify({ decision: 'approved', comments: '' })
+  });
+  const approvedBody = await approved.json();
+  assert.equal(approved.status, 200, JSON.stringify(approvedBody));
+  assert.equal(video.status, 'published');
+  assert.equal(video.reviewedBy, admin.id);
 });
 
 test('an admin cannot approve their own story through the review workflow', async (context) => {

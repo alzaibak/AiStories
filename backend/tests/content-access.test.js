@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { Op } = require('sequelize');
 const {
   subscriptionIsActive,
   guestCanReadPart,
@@ -144,6 +145,32 @@ test('un téléchargement de livre exige un entitlement valide', async () => {
   };
   assert.equal(await canAccessBook({ userId: 12, role: 'READER', book, now, entitlementModel: valid }), true);
   assert.equal(await canAccessBook({ userId: 12, role: 'READER', book, now, entitlementModel: expired }), false);
+});
+
+test('un droit legacy de type ebook reste reconnu par canAccessBook', async () => {
+  const book = { id: 9 };
+  const whereSeen = [];
+  const legacyEbookModel = {
+    async findAll({ where }) {
+      whereSeen.push(where);
+      const allowedTypes = where.resourceType?.[Op.in] || [];
+      if (!allowedTypes.includes('ebook')) return [];
+      return [{
+        resourceType: 'ebook',
+        resourceId: 9,
+        startsAt: new Date('2026-11-01T00:00:00.000Z'),
+        expiresAt: null,
+        revokedAt: null,
+        downloadLimit: null,
+        downloadCount: 0
+      }];
+    }
+  };
+
+  assert.equal(await canAccessBook({
+    userId: 12, role: 'READER', book, now, entitlementModel: legacyEbookModel
+  }), true);
+  assert.deepEqual([...whereSeen[0].resourceType[Op.in]].sort(), ['book', 'ebook']);
 });
 
 test('un ebook déjà téléchargé est reverrouillé pour toujours', async () => {

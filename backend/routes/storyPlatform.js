@@ -3797,11 +3797,29 @@ router.get('/admin/content/videos', ...contentEditors, async (req, res, next) =>
   }
 });
 
+/**
+ * Une vidéo est publiable soit par un lien externe (`videoUrl`), soit par un
+ * fichier vidéo téléversé (`mediaAssetId`). Dans le second cas, le média doit
+ * encore exister, être complet et appartenir à la même histoire.
+ */
+async function videoHasPlayableSource(video) {
+  if (video.videoUrl) return true;
+  if (!video.mediaAssetId) return false;
+  const mediaAsset = video.mediaAsset || await MediaAsset.findByPk(video.mediaAssetId);
+  if (!mediaAsset || mediaAsset.mediaType !== 'video' || !mediaAsset.storageKey || mediaAsset.metadata?.uploadPending) {
+    return false;
+  }
+  if (mediaAsset.storyId && Number(mediaAsset.storyId) !== Number(video.storyId)) {
+    return false;
+  }
+  return true;
+}
+
 router.post('/admin/content/videos/:id/submit-review', ...contentEditors, async (req, res, next) => {
   try {
     const video = await StoryVideo.findByPk(parseId(req.params.id, 'Vidéo'));
     if (!video) return res.status(404).json({ message: 'Vidéo introuvable.' });
-    if (!video.title?.trim() || !video.videoUrl || !video.depictionPolicyConfirmed) {
+    if (!video.title?.trim() || !video.depictionPolicyConfirmed || !await videoHasPlayableSource(video)) {
       return res.status(409).json({ message: 'Le titre arabe, la vidéo et la validation de la politique de représentation sont requis.' });
     }
     video.status = 'in_review';
@@ -3821,11 +3839,14 @@ router.post('/admin/content/videos/:id/review', ...publishers, validateBody(sche
     if (!['draft', 'rejected', 'in_review'].includes(video.status)) return res.status(409).json({ message: 'La vidéo doit être en brouillon, rejetée ou en révision.' });
     const rejected = req.body.decision === 'rejected';
     if (rejected && !req.body.comments.trim()) return res.status(400).json({ message: 'Un commentaire est obligatoire pour rejeter une vidéo.' });
-    video.status = req.body.decision === 'approved' ? 'published' : req.body.decision === 'return_to_draft' ? 'draft' : 'rejected';
+    const nextStatus = req.body.decision === 'approved' ? 'published' : req.body.decision === 'return_to_draft' ? 'draft' : 'rejected';
+    if (nextStatus === 'published' && !await videoHasPlayableSource(video)) {
+      return res.status(409).json({ message: 'Une vidéo doit avoir un fichier ou une URL avant sa publication.' });
+    }
+    video.status = nextStatus;
     video.reviewedBy = req.user.id;
     video.reviewedAt = new Date();
     video.rejectionReason = rejected ? req.body.comments.trim() : null;
-    if (video.status === 'published' && !video.videoUrl) return res.status(409).json({ message: 'Une vidéo doit avoir une URL avant sa publication.' });
     await video.save();
     await recordAudit(req, `STORY_VIDEO_${video.status.toUpperCase()}`, 'StoryVideo', video.id, { comments: req.body.comments || null });
     res.json(video);

@@ -155,7 +155,9 @@ async function canAccessBook({
   const entitlements = await entitlementModel.findAll({
     where: {
       userId,
-      resourceType: 'book',
+      // Les anciens achats peuvent porter le type legacy « ebook » : ils
+      // ouvrent le même livre que les droits plus récents de type « book ».
+      resourceType: { [Op.in]: ['book', 'ebook'] },
       resourceId: book.id,
       revokedAt: null,
       startsAt: { [Op.lte]: now }
