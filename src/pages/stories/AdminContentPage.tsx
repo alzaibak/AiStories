@@ -524,9 +524,10 @@ export default function AdminContentPage() {
   const isCollectionForm = location.pathname.endsWith('/content/collections/new') || location.pathname.includes('/content/collections/') && location.pathname.endsWith('/edit');
   const isBookForm = location.pathname.startsWith(`/${locale}/admin/shop/books/`) &&
     (location.pathname.endsWith('/new') || location.pathname.endsWith('/edit'));
-  // Un éditeur crée uniquement un brouillon à 0 € sans PDF ; un administrateur
-  // complète ensuite le prix et les fichiers.
-  const isEditorBookCreate = isBookForm && !bookId && user?.role === 'EDITOR';
+  // Un éditeur ne modifie jamais le prix ni les fichiers PDF, en création comme
+  // en modification ; seul un administrateur gère ces champs.
+  const isEditorBookForm = isBookForm && user?.role === 'EDITOR';
+  const isEditorBookCreate = isEditorBookForm && !bookId;
   const isPartForm = location.pathname.endsWith('/parts/new');
   const isStoryForm = location.pathname.endsWith('/content/stories/new') ||
     (location.pathname.includes('/content/stories/') && location.pathname.endsWith('/edit'));
@@ -788,12 +789,12 @@ export default function AdminContentPage() {
         } : {})
       };
       let targetBookId = bookId ? Number(bookId) : pendingBookId;
-      const selectedFiles = isEditorBookCreate
+      const selectedFiles = isEditorBookForm
         ? []
         : bookFileLanguages
           .map(({ code }) => ({ code, file: bookFiles[code] }))
           .filter((entry): entry is { code: BookFileLanguage; file: File } => Boolean(entry.file));
-      if (!isEditorBookCreate && digitalOnly && bookForm.isPublished && !bookHasPdf) {
+      if (!isEditorBookForm && digitalOnly && bookForm.isPublished && !bookHasPdf) {
         throw new Error(translateText('أضف ملف PDF للكتاب الإلكتروني (نسخة واحدة على الأقل).', locale as Language));
       }
       if (targetBookId) {
@@ -814,7 +815,7 @@ export default function AdminContentPage() {
       } else if (!bookForm.isPublished && currentBook?.status === 'published') {
         await api.post(`/admin/content/books/${targetBookId}/unpublish`, {});
       }
-      if (!isEditorBookCreate && digitalOnly && !selectedFiles.length && !bookHasPdf && !bookForm.isPublished) return;
+      if (!isEditorBookForm && digitalOnly && !selectedFiles.length && !bookHasPdf && !bookForm.isPublished) return;
       setPendingBookId(null);
       setBookFiles({});
       setFileInputKeys({ ar: 0, en: 0, fr: 0 });
@@ -1377,8 +1378,10 @@ export default function AdminContentPage() {
 
       {isBookForm && <section className="rounded-3xl border border-emerald-950/10 bg-white p-6 sm:p-8">
         <h2 className="mb-5 text-xl font-extrabold text-emerald-950">{bookId ? 'تعديل الكتاب' : pendingBookId ? 'استكمال رفع ملف PDF' : 'إضافة كتاب بلغاته'}</h2>
-        {isEditorBookCreate && <p role="status" className="mb-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold leading-6 text-amber-900">
-          سيُحفظ هذا الكتاب كمسودة بسعر 0 € وبدون ملف PDF. يمكن للمسؤول وحده تعديل السعر وإضافة ملف PDF لاحقًا.
+        {isEditorBookForm && <p role="status" className="mb-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold leading-6 text-amber-900">
+          {bookId
+            ? 'سيُحفظ هذا الكتاب دون تغيير السعر أو ملف PDF. يمكن للمسؤول وحده تعديل السعر وإضافة ملف PDF لاحقًا.'
+            : 'سيُحفظ هذا الكتاب كمسودة بسعر 0 € وبدون ملف PDF. يمكن للمسؤول وحده تعديل السعر وإضافة ملف PDF لاحقًا.'}
         </p>}
         <form onChange={() => setHasUnsavedChanges(true)} onSubmit={saveBook} className="space-y-7">
           <StorySectionHeader number={bookSectionNumber('info')} title="معلومات الكتاب" hint="العنوان والوصف بكل لغة. العربية إلزامية والباقي اختياري." />
@@ -1419,8 +1422,8 @@ export default function AdminContentPage() {
               </span>
             </label>
             <div className="grid gap-4 sm:grid-cols-2">
-              <label className="text-sm font-semibold">{bookForm.availabilityMode === 'digital_only' ? 'سعر الكتاب الإلكتروني' : 'سعر النسخة المطبوعة'}<input required disabled={bookDraftLocked || isEditorBookCreate} type="number" min="0" step="0.01" value={isEditorBookCreate ? '0' : bookForm.price} onChange={(event) => setBookForm({ ...bookForm, price: event.target.value })} className={inputClass} /><FieldError errors={errorsFor('book')} field="price" /></label>
-              {bookForm.availabilityMode === 'both' && <label className="text-sm font-semibold">سعر الكتاب الإلكتروني (اختياري)<input disabled={bookDraftLocked || isEditorBookCreate} type="number" min="0" step="0.01" value={isEditorBookCreate ? '0' : bookForm.digitalPrice} onChange={(event) => setBookForm({ ...bookForm, digitalPrice: event.target.value })} className={inputClass} placeholder="اتركه فارغًا لاستخدام السعر المطبوع" /><FieldError errors={errorsFor('book')} field="digitalPrice" /></label>}
+              <label className="text-sm font-semibold">{bookForm.availabilityMode === 'digital_only' ? 'سعر الكتاب الإلكتروني' : 'سعر النسخة المطبوعة'}<input required disabled={bookDraftLocked || isEditorBookForm} type="number" min="0" step="0.01" value={isEditorBookCreate ? '0' : bookForm.price} onChange={(event) => setBookForm({ ...bookForm, price: event.target.value })} className={inputClass} /><FieldError errors={errorsFor('book')} field="price" /></label>
+              {bookForm.availabilityMode === 'both' && <label className="text-sm font-semibold">سعر الكتاب الإلكتروني (اختياري)<input disabled={bookDraftLocked || isEditorBookForm} type="number" min="0" step="0.01" value={isEditorBookCreate ? '0' : bookForm.digitalPrice} onChange={(event) => setBookForm({ ...bookForm, digitalPrice: event.target.value })} className={inputClass} placeholder="اتركه فارغًا لاستخدام السعر المطبوع" /><FieldError errors={errorsFor('book')} field="digitalPrice" /></label>}
               <label className="text-sm font-semibold">العملة<input required disabled={bookDraftLocked} minLength={3} maxLength={3} value={bookForm.currency} onChange={(event) => setBookForm({ ...bookForm, currency: event.target.value.toUpperCase() })} className={inputClass} /><FieldError errors={errorsFor('book')} field="currency" /></label>
               {bookForm.availabilityMode !== 'digital_only' && <label className="text-sm font-semibold">المخزون<input required disabled={bookDraftLocked} type="number" min="0" value={bookForm.stockQuantity} onChange={(event) => setBookForm({ ...bookForm, stockQuantity: event.target.value })} className={inputClass} placeholder="كم نسخة مطبوعة متوفرة؟" /><FieldError errors={errorsFor('book')} field="stockQuantity" /></label>}
             </div>
@@ -1535,19 +1538,19 @@ export default function AdminContentPage() {
           {bookForm.availabilityMode !== 'print_only' && <>
             <StorySectionHeader number={bookSectionNumber('pdf')} title="ملفات الكتاب الإلكتروني (PDF)" hint="أضف النسخة المتوفرة فقط. لا تُعرض للقارئ إلا اللغات التي رفعت ملفها، وتُنزَّل النسخة التي يشتريها." />
             <fieldset className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/40 p-4 sm:p-5">
-              <label className="block text-sm font-semibold">ملف المعاينة المجاني (مفتاح تخزين عام، اختياري)<input dir="ltr" disabled={bookDraftLocked || isEditorBookCreate} value={isEditorBookCreate ? '' : bookForm.previewFileKey} onChange={(event) => setBookForm({ ...bookForm, previewFileKey: event.target.value })} className={inputClass} /><FieldError errors={errorsFor('book')} field="previewFileKey" /></label>
+              <label className="block text-sm font-semibold">ملف المعاينة المجاني (مفتاح تخزين عام، اختياري)<input dir="ltr" disabled={bookDraftLocked || isEditorBookForm} value={isEditorBookCreate ? '' : bookForm.previewFileKey} onChange={(event) => setBookForm({ ...bookForm, previewFileKey: event.target.value })} className={inputClass} /><FieldError errors={errorsFor('book')} field="previewFileKey" /></label>
               {bookFileLanguages.map(({ code, label }) => <label key={code} className="block text-sm font-semibold">{label} (PDF)
-                <input key={fileInputKeys[code]} type="file" accept="application/pdf,.pdf" disabled={bookDraftLocked || isEditorBookCreate} onChange={(event) => setBookFiles((current) => ({ ...current, [code]: event.target.files?.[0] || undefined }))} className={`${inputClass} file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-50 file:px-3 file:py-2 disabled:opacity-60`} />
+                <input key={fileInputKeys[code]} type="file" accept="application/pdf,.pdf" disabled={bookDraftLocked || isEditorBookForm} onChange={(event) => setBookFiles((current) => ({ ...current, [code]: event.target.files?.[0] || undefined }))} className={`${inputClass} file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-50 file:px-3 file:py-2 disabled:opacity-60`} />
                 <span className="mt-1 block text-xs font-normal text-slate-500">{bookExistingFiles[code] ? 'نسخة مرفوعة — اختر ملفًا جديدًا لاستبدالها.' : 'لا توجد نسخة بهذه اللغة بعد.'}{bookFiles[code] ? ` سيُرفع: ${bookFiles[code]?.name}` : ''}</span>
               </label>)}
               {(errorsFor('book').file || errorsFor('book').mimeType) && <span className="mt-1 block text-xs text-red-700">{errorsFor('book').file || errorsFor('book').mimeType}</span>}
-              <p className="text-xs leading-6 text-slate-500">{isEditorBookCreate ? 'رفع ملفات PDF غير مفعّل للمحررين.' : bookForm.availabilityMode === 'both' ? 'في وضع «ورقي وإلكتروني» يُعرض خيار PDF فقط بعد رفع ملف واحد على الأقل.' : 'مطلوب ملف PDF واحد على الأقل قبل النشر.'}</p>
+              <p className="text-xs leading-6 text-slate-500">{isEditorBookForm ? 'رفع ملفات PDF غير مفعّل للمحررين.' : bookForm.availabilityMode === 'both' ? 'في وضع «ورقي وإلكتروني» يُعرض خيار PDF فقط بعد رفع ملف واحد على الأقل.' : 'مطلوب ملف PDF واحد على الأقل قبل النشر.'}</p>
             </fieldset>
           </>}
 
           {pendingBookId && !bookHasPdf && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">تم حفظ مسودة الكتاب رقم {pendingBookId}. أعد اختيار ملف PDF لإكمال الرفع.</p>}
           <label className="inline-flex items-center gap-2 text-sm font-semibold"><input type="checkbox" disabled={!isPublisher} checked={bookForm.isPublished} onChange={(event) => setBookForm({ ...bookForm, isPublished: event.target.checked })} /> نشر الكتاب الآن<FieldError errors={errorsFor('book')} field="isPublished" /></label>
-          <button disabled={busy || (!isEditorBookCreate && bookForm.availabilityMode === 'digital_only' && bookForm.isPublished && !bookHasPdf)} className={submitClass}>{translateText(isEditorBookCreate ? 'حفظ كمسودة' : bookId ? 'حفظ التعديلات' : 'حفظ الكتاب', locale as Language)}</button>
+          <button disabled={busy || (!isEditorBookForm && bookForm.availabilityMode === 'digital_only' && bookForm.isPublished && !bookHasPdf)} className={submitClass}>{translateText(isEditorBookCreate ? 'حفظ كمسودة' : bookId ? 'حفظ التعديلات' : 'حفظ الكتاب', locale as Language)}</button>
         </form>
       </section>}
   </main>;

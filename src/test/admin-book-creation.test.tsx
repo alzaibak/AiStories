@@ -62,6 +62,7 @@ async function renderAt(path: string) {
         <Routes>
           <Route path="/:locale/admin/shop/books" element={<AdminBooksPage />} />
           <Route path="/:locale/admin/shop/books/new" element={<AdminContentPage />} />
+          <Route path="/:locale/admin/shop/books/:bookId/edit" element={<AdminContentPage />} />
         </Routes>
       </MemoryRouter>
     );
@@ -176,6 +177,43 @@ describe('accès à la création de livre', () => {
     expect(createCall?.[1]).not.toHaveProperty('isPublished');
     expect(apiMock.uploadFile).not.toHaveBeenCalled();
     expect(container?.textContent).toContain('Livre existant');
+  });
+
+  it('désactive le prix et l’upload PDF pour un éditeur en modification avec un message clair', async () => {
+    auth.role = 'EDITOR';
+    apiMock.patch.mockResolvedValue(books[0]);
+    await renderAt('/fr/admin/shop/books/11/edit');
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    expect(container?.textContent).toContain('Ce livre sera enregistré sans modification du prix ni du fichier PDF.');
+    expect(container?.textContent).toContain('Le téléversement de PDF est désactivé pour les éditeurs.');
+    const priceInput = container?.querySelector<HTMLInputElement>('input[type="number"]');
+    expect(priceInput).not.toBeNull();
+    expect(priceInput?.disabled).toBe(true);
+    expect(Number(priceInput?.value)).toBe(12);
+    const pdfInputs = container?.querySelectorAll<HTMLInputElement>('input[type="file"][accept*="pdf"]') || [];
+    expect(pdfInputs.length).toBe(3);
+    for (const input of pdfInputs) expect(input.disabled).toBe(true);
+
+    await fillTitleAndSubmit('Livre existant modifié');
+    const patchCall = apiMock.patch.mock.calls.find(([path]) => path === '/admin/content/books/11');
+    expect(patchCall).toBeDefined();
+    expect(patchCall?.[1]).toMatchObject({ title: 'Livre existant modifié', price: 12 });
+    expect(apiMock.uploadFile).not.toHaveBeenCalled();
+    expect(apiMock.post).not.toHaveBeenCalled();
+  });
+
+  it('laisse le prix et l’upload PDF actifs pour un administrateur en modification', async () => {
+    apiMock.patch.mockResolvedValue(books[0]);
+    await renderAt('/fr/admin/shop/books/11/edit');
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    expect(container?.textContent).not.toContain('Ce livre sera enregistré sans modification du prix');
+    const priceInput = container?.querySelector<HTMLInputElement>('input[type="number"]');
+    expect(priceInput?.disabled).toBe(false);
+    for (const input of container?.querySelectorAll<HTMLInputElement>('input[type="file"][accept*="pdf"]') || []) {
+      expect(input.disabled).toBe(false);
+    }
   });
 
   it('ne tente aucun upload PDF ni aucune publication quand un éditeur soumet la création', async () => {
