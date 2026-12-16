@@ -157,7 +157,7 @@ router.post('/me/returns', ...readers, validateBody(schemas.createReturnSchema),
       orderId: request.orderId,
       mysteryBoxPurchaseId: request.mysteryBoxPurchaseId
     });
-    res.status(201).json(request);
+    res.status(201).json(service.serializeReturn(request));
   } catch (error) {
     next(error);
   }
@@ -166,7 +166,7 @@ router.post('/me/returns', ...readers, validateBody(schemas.createReturnSchema),
 router.get('/me/returns', ...readers, async (req, res, next) => {
   try {
     const requests = await service.listUserReturns(req.user.id);
-    res.json(requests);
+    res.json(requests.map((request) => service.serializeReturn(request)));
   } catch (error) {
     next(error);
   }
@@ -177,7 +177,7 @@ router.get('/me/returns/:id', ...readers, async (req, res, next) => {
     const request = await service.getReturnRequest(parseId(req.params.id, 'Retour'), {
       userId: req.user.id
     });
-    res.json(request);
+    res.json(service.serializeReturn(request));
   } catch (error) {
     next(error);
   }
@@ -191,7 +191,7 @@ router.post('/me/returns/:id/tracking', ...readers, validateBody(schemas.trackin
       trackingNumber: req.body.trackingNumber,
       carrier: req.body.carrier
     });
-    res.json(request);
+    res.json(service.serializeReturn(request));
   } catch (error) {
     next(error);
   }
@@ -203,7 +203,7 @@ router.post('/me/returns/:id/cancel', ...readers, async (req, res, next) => {
       returnId: parseId(req.params.id, 'Retour'),
       userId: req.user.id
     });
-    res.json(request);
+    res.json(service.serializeReturn(request));
   } catch (error) {
     next(error);
   }

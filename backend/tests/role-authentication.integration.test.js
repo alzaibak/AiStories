@@ -100,6 +100,7 @@ async function boot() {
   // Aucun SMTP réel : les deux fonctions d'envoi sont remplacées ci-dessous.
   process.env.SMTP_HOST = '127.0.0.1';
   process.env.SMTP_PORT = '1';
+  process.env.SECURITY_ALERT_EMAIL = '';
 
   const sequelize = require('../config/database');
   const models = require('../models');
@@ -111,7 +112,7 @@ async function boot() {
   email.sendAuthenticationCode = async (options) => { outbox.push({ type: 'code', ...options }); };
   email.deliverEmail = async (options) => { outbox.push({ type: 'email', ...options }); };
 
-  // Seules les six tables utilisées par ce fichier sont créées : le schéma
+  // Seules les sept tables utilisées par ce fichier sont créées : le schéma
   // complet (≈ 80 tables) ne servait à rien et coûtait la moitié du temps du
   // fichier. `Plan` précède `subscriptions` (clé étrangère `planId`), et les
   // clés étrangères vers des tables hors périmètre (par exemple organizations)
@@ -124,6 +125,7 @@ async function boot() {
       models.Subscription,
       models.EmailAuthChallenge,
       models.AuditLog,
+      models.SecurityEvent,
       models.AdminPasswordReset
     ]) {
       await model.sync({ force: true });
@@ -132,7 +134,7 @@ async function boot() {
     await sequelize.query('SET FOREIGN_KEY_CHECKS = 1');
   }
 
-  // Garde-fou : la base ne contient QUE ces six tables. Un retour au schéma
+  // Garde-fou : la base ne contient QUE ces sept tables. Un retour au schéma
   // complet (≈ 80 tables) ferait échouer cette assertion.
   const tables = (await sequelize.getQueryInterface().showAllTables())
     .map((name) => String(name).toLowerCase())
@@ -142,6 +144,7 @@ async function boot() {
     'audit_logs',
     'email_auth_challenges',
     'plans',
+    'security_events',
     'subscriptions',
     'users'
   ]);
@@ -190,7 +193,7 @@ async function boot() {
     await sequelize.query('SET FOREIGN_KEY_CHECKS = 0');
     try {
       for (const table of [
-        'users', 'email_auth_challenges', 'audit_logs',
+        'users', 'email_auth_challenges', 'audit_logs', 'security_events',
         'subscriptions', 'plans', 'admin_password_resets'
       ]) {
         await sequelize.query(`TRUNCATE TABLE \`${table}\``);
@@ -402,6 +405,66 @@ test('un lecteur est verrouillé temporairement après cinq mots de passe faux',
   await reader.reload();
   assert.equal(reader.loginFailedAttempts, 0);
   assert.equal(reader.loginLockedUntil, null);
+});
+
+test('les échecs de connexion lecteur et admin sont journalisés sans secret', async () => {
+  const env = await ready;
+  const unknown = await env.request('POST', '/auth/login', {
+    body: { email: 'inconnu-journal@exemple.test', password: 'SecretInconnu2026!' }
+  });
+  assert.equal(unknown.status, 401);
+
+  const reader = await env.createReader({ email: 'journal-lecteur@exemple.test' });
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const response = await env.request('POST', '/auth/login', {
+      body: { email: reader.email, password: `MauvaisJournal${attempt}!` }
+    });
+    assert.equal(response.status, 401);
+  }
+  const readerEvents = await env.models.SecurityEvent.findAll({
+    where: { type: 'reader_login_failed' },
+    order: [['id', 'ASC']]
+  });
+  assert.equal(readerEvents.length, 6);
+  assert.equal(readerEvents[0].reason, 'unknown_account');
+  assert.equal(readerEvents[0].metadata.accountId, null);
+  assert.equal(readerEvents[1].reason, 'invalid_password');
+  assert.equal(readerEvents[1].metadata.accountId, reader.id);
+  assert.equal(readerEvents[1].metadata.attempts, 1);
+  assert.equal(readerEvents[1].severity, 'warning');
+  const readerLock = readerEvents.at(-1);
+  assert.equal(readerLock.reason, 'account_lockout_triggered');
+  assert.equal(readerLock.severity, 'high');
+  assert.equal(readerLock.metadata.locked, true);
+  assert.equal(readerLock.metadata.attempts, 5);
+  assert.equal(readerLock.route, '/api/v1/auth/login');
+
+  const admin = await env.createAdmin('ADMIN', { email: 'journal-admin@exemple.test' });
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const response = await env.request('POST', '/admin/auth/login', {
+      body: { email: admin.email, password: `MauvaisAdmin${attempt}!` }
+    });
+    assert.equal(response.status, 401);
+  }
+  const adminEvents = await env.models.SecurityEvent.findAll({
+    where: { type: 'admin_login_failed' },
+    order: [['id', 'ASC']]
+  });
+  assert.equal(adminEvents.length, 5);
+  assert.equal(adminEvents[0].metadata.accountId, admin.id);
+  const adminLock = adminEvents.at(-1);
+  assert.equal(adminLock.reason, 'account_lockout_triggered');
+  assert.equal(adminLock.severity, 'high');
+  assert.equal(adminLock.metadata.locked, true);
+  assert.equal(adminLock.route, '/api/v1/admin/auth/login');
+
+  const serialized = JSON.stringify([
+    ...readerEvents.map((event) => event.metadata),
+    ...adminEvents.map((event) => event.metadata)
+  ]);
+  assert.doesNotMatch(serialized, /Mauvais|SecretInconnu|@exemple\.test/,
+    'aucun mot de passe ni e-mail ne doit entrer dans le journal');
+  assert.equal(await env.models.AuditLog.count(), 0, 'aucune connexion réussie journalisée');
 });
 
 test('le code de vérification e-mail est écrit en base, envoyé, puis consommé', async () => {

@@ -644,6 +644,108 @@ test('créer un retour écrit le RMA, les lignes, les événements et l’audit'
   assert.equal(await env.models.ReturnRequest.count(), 2);
 });
 
+test('les réponses lecteur des retours masquent les champs internes et staff', async () => {
+  const env = await ready;
+  await env.truncate();
+  const context = await fixtures(env);
+  const request = await requestedReturn(env, context);
+
+  await env.models.ReturnRequest.update({
+    internalNotes: 'Note interne de modération',
+    inspectionNotes: 'Conclusion interne avant annonce',
+    inspectionResult: 'rejected',
+    createdByAdminId: context.admin.id,
+    trackingNumber: '=1+1'
+  }, { where: { id: request.id } });
+  await context.reader.update({
+    returnsBlocked: true,
+    returnsBlockedReason: 'Motif interne de blocage'
+  });
+  await env.models.ReturnEvent.create({
+    returnRequestId: request.id,
+    actorType: 'admin',
+    actorId: context.admin.id,
+    eventType: 'admin_override',
+    note: 'Note réservée au staff',
+    metadata: { secret: 'interne' }
+  });
+  await env.models.ReturnEvent.create({
+    returnRequestId: request.id,
+    actorType: 'admin',
+    actorId: context.admin.id,
+    eventType: 'approved',
+    note: null,
+    metadata: { staffOnly: true }
+  });
+
+  const detail = await env.request('GET', `/me/returns/${request.id}`, {
+    token: context.readerToken
+  });
+  assert.equal(detail.status, 200);
+  assert.equal(detail.data.id, request.id);
+  assert.equal(detail.data.internalNotes, undefined);
+  assert.equal(detail.data.inspectionNotes, undefined);
+  assert.equal(detail.data.inspectionResult, undefined);
+  assert.equal(detail.data.createdByAdminId, undefined);
+  assert.equal(detail.data.internalNotes, undefined);
+  assert.equal(detail.data.user.returnsBlocked, undefined);
+  assert.equal(detail.data.user.returnsBlockedReason, undefined);
+  assert.equal(detail.data.order.stripePaymentIntentId, undefined);
+  assert.equal(detail.data.events.some((event) => event.eventType === 'admin_override'), false);
+  const approved = detail.data.events.find((event) => event.eventType === 'approved');
+  assert.ok(approved);
+  assert.equal(approved.actorId, undefined, 'aucun identifiant staff dans les événements');
+  assert.equal(approved.metadata, undefined);
+  const requestedEvent = detail.data.events.find((event) => event.eventType === 'requested');
+  assert.equal(requestedEvent.actorType, 'customer');
+  assert.equal(requestedEvent.actorId, context.reader.id);
+
+  const list = await env.request('GET', '/me/returns', { token: context.readerToken });
+  assert.equal(list.status, 200);
+  assert.equal(list.data[0].internalNotes, undefined);
+  assert.equal(list.data[0].createdByAdminId, undefined);
+
+  const cancelled = await env.request('POST', `/me/returns/${request.id}/cancel`, {
+    token: context.readerToken
+  });
+  assert.equal(cancelled.status, 200);
+  assert.equal(cancelled.data.internalNotes, undefined);
+  assert.equal(cancelled.data.inspectionNotes, undefined);
+
+  const adminDetail = await env.request('GET', `/admin/returns/${request.id}`, {
+    token: context.adminToken
+  });
+  assert.equal(adminDetail.status, 200);
+  assert.equal(adminDetail.data.internalNotes, 'Note interne de modération');
+  assert.equal(adminDetail.data.inspectionNotes, 'Conclusion interne avant annonce');
+  assert.equal(adminDetail.data.createdByAdminId, context.admin.id);
+  assert.equal(adminDetail.data.user.returnsBlockedReason, 'Motif interne de blocage');
+  assert.equal(
+    adminDetail.data.events.some((event) => event.eventType === 'admin_override' && event.actorId === context.admin.id),
+    true
+  );
+});
+
+test('l’export CSV des retours neutralise les formules saisies par le lecteur', async () => {
+  const env = await ready;
+  await env.truncate();
+  const context = await fixtures(env);
+  const request = await requestedReturn(env, context);
+  await context.reader.update({ firstName: '=HYPERLINK("http://evil.test","clic")' });
+  await env.models.ReturnRequest.update(
+    { trackingNumber: '=1+1' },
+    { where: { id: request.id } }
+  );
+
+  const exported = await env.request('GET', '/admin/returns/export.csv', {
+    token: context.adminToken
+  });
+  assert.equal(exported.status, 200);
+  const row = exported.text.replace(/^\uFEFF/, '').split('\n')[1];
+  assert.ok(row.includes('"\'=HYPERLINK(""http://evil.test"",""clic"") READER"'), row);
+  assert.ok(row.includes('"\'=1+1"'), row);
+});
+
 test('le lecteur liste et lit ses retours, jamais ceux d’un autre', async () => {
   const env = await ready;
   await env.truncate();

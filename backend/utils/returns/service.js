@@ -21,6 +21,7 @@ const { calculateRefund, explainRefund, toMinor, fromMinor } = require('./refund
 const { allocateDiscount, resolveOrderPaidMinor } = require('./orderAmounts');
 const policy = require('./policy');
 const { notifyReturn } = require('./emails');
+const { toCsv } = require('../csv');
 
 const DAY_MS = policy.DAY_MS;
 const INACTIVE_STATUSES = ['cancelled', 'rejected', 'expired'];
@@ -720,6 +721,112 @@ async function createReturnRequest({ userId, payload, actor = null, now = new Da
   }
 }
 
+const READER_RETURN_EVENT_TYPES = new Set([
+  'requested', 'auto_approved', 'approved', 'shipped_back', 'received',
+  'inspected', 'refund_pending', 'refunded', 'closed', 'cancelled',
+  'rejected', 'expired'
+]);
+
+/**
+ * Reader-facing return DTO. Admin endpoints keep the full model, but a reader
+ * never receives internal notes, staff ids, inspection conclusions before
+ * publication, or internal event metadata.
+ */
+function serializeReturn(request) {
+  const json = request?.toJSON ? request.toJSON() : { ...request };
+  const order = json.order ? {
+    id: json.order.id,
+    status: json.order.status,
+    fulfillmentStatus: json.order.fulfillmentStatus,
+    currency: json.order.currency,
+    createdAt: json.order.createdAt,
+    items: (json.order.items || []).map((item) => ({
+      id: item.id,
+      bookId: item.bookId,
+      titleSnapshot: item.titleSnapshot,
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+      pricePaidAfterDiscount: item.pricePaidAfterDiscount,
+      formatSnapshot: item.formatSnapshot
+    }))
+  } : null;
+  const mysteryBoxPurchase = json.mysteryBoxPurchase ? {
+    id: json.mysteryBoxPurchase.id,
+    status: json.mysteryBoxPurchase.status,
+    amountTotal: json.mysteryBoxPurchase.amountTotal,
+    currency: json.mysteryBoxPurchase.currency,
+    createdAt: json.mysteryBoxPurchase.createdAt
+  } : null;
+  const user = json.user ? {
+    id: json.user.id,
+    firstName: json.user.firstName,
+    lastName: json.user.lastName,
+    email: json.user.email,
+    language: json.user.language
+  } : null;
+  return {
+    id: json.id,
+    rmaNumber: json.rmaNumber,
+    orderId: json.orderId,
+    mysteryBoxPurchaseId: json.mysteryBoxPurchaseId,
+    userId: json.userId,
+    reason: json.reason,
+    reasonDetails: json.reasonDetails,
+    isSellerFault: json.isSellerFault,
+    status: json.status,
+    requestedAt: json.requestedAt,
+    windowStartAt: json.windowStartAt,
+    windowEndAt: json.windowEndAt,
+    approvedAt: json.approvedAt,
+    rejectedAt: json.rejectedAt,
+    rejectionReason: json.rejectionReason,
+    shipBackDeadline: json.shipBackDeadline,
+    trackingNumber: json.trackingNumber,
+    carrier: json.carrier,
+    shippedBackAt: json.shippedBackAt,
+    receivedAt: json.receivedAt,
+    inspectedAt: json.inspectedAt,
+    photos: json.photos,
+    refundAmount: json.refundAmount,
+    currency: json.currency,
+    refundedAt: json.refundedAt,
+    closedAt: json.closedAt,
+    cancelledAt: json.cancelledAt,
+    expiredAt: json.expiredAt,
+    items: (json.items || []).map((item) => ({
+      id: item.id,
+      sourceType: item.sourceType,
+      orderItemId: item.orderItemId,
+      mysteryBoxItemId: item.mysteryBoxItemId,
+      titleSnapshot: item.titleSnapshot,
+      quantity: item.quantity,
+      itemPricePaid: item.itemPricePaid,
+      deliveryFeeDeduction: item.deliveryFeeDeduction,
+      refundAmount: item.refundAmount
+    })),
+    refunds: (json.refunds || []).map((refund) => ({
+      id: refund.id,
+      amount: refund.amount,
+      currency: refund.currency,
+      status: refund.status,
+      issuedAt: refund.issuedAt
+    })),
+    events: (json.events || [])
+      .filter((event) => READER_RETURN_EVENT_TYPES.has(event.eventType))
+      .map((event) => ({
+        id: event.id,
+        eventType: event.eventType,
+        note: event.note,
+        createdAt: event.createdAt,
+        actorType: event.actorType,
+        ...(event.actorType === 'customer' ? { actorId: event.actorId } : {})
+      })),
+    ...(order ? { order } : {}),
+    ...(mysteryBoxPurchase ? { mysteryBoxPurchase } : {}),
+    ...(user ? { user } : {})
+  };
+}
+
 async function getReturnRequest(id, { admin = false, userId = null } = {}) {
   const request = await ReturnRequest.findOne({
     where: { id, ...(admin || !userId ? {} : { userId }) },
@@ -1356,11 +1463,6 @@ async function returnsDashboard({ now = new Date() } = {}) {
   };
 }
 
-function toCsv(rows) {
-  const escape = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
-  return rows.map((row) => row.map(escape).join(',')).join('\n');
-}
-
 module.exports = {
   OPEN_STATUSES,
   INACTIVE_STATUSES,
@@ -1372,6 +1474,7 @@ module.exports = {
   boxReturnQuote,
   createReturnRequest,
   getReturnRequest,
+  serializeReturn,
   listUserReturns,
   approveReturn,
   rejectReturn,

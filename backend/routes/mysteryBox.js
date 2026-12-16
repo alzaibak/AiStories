@@ -14,6 +14,7 @@ const { authenticate, optionalAuthenticate, allowRoles } = require('../middlewar
 const { validateBody } = require('../middleware/validation');
 const schemas = require('../middleware/mysteryBoxValidation');
 const { recordAudit } = require('../utils/audit');
+const { csvCell } = require('../utils/csv');
 const { deleteMysteryBoxWithMedia } = require('../utils/mediaCleanup');
 const { requestedLanguage } = require('../utils/contentLocalization');
 const { slugFromLocalized, slugify } = require('../utils/slug');
@@ -858,11 +859,6 @@ router.patch('/admin/mystery-boxes/purchases/:purchaseId/shipping', ...admins, v
     next(error);
   }
 });
-
-function csvCell(value) {
-  const text = String(value ?? '').replace(/\r?\n/g, ' ');
-  return `"${text.replace(/"/g, '""')}"`;
-}
 
 /** French labels for the export: the file never shows raw status codes. */
 const PURCHASE_STATUS_LABELS = {

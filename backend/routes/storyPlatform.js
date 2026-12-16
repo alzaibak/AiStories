@@ -273,6 +273,37 @@ function isAdministrator(user) {
   return ['ADMIN', 'SUPER_ADMIN'].includes(user?.role);
 }
 
+const STORY_COMMERCIAL_FIELDS = ['isFree', 'publishAt', 'isStoryOfTheWeek'];
+const STORY_COMMERCIAL_DEFAULTS = { isFree: false, publishAt: null, isStoryOfTheWeek: false };
+
+function sameStoredStoryValue(field, current, next) {
+  if (next === undefined) return true;
+  if (field === 'publishAt') {
+    const currentTime = current ? new Date(current).getTime() : null;
+    const nextTime = next ? new Date(next).getTime() : null;
+    return currentTime === nextTime;
+  }
+  return Boolean(current) === Boolean(next);
+}
+
+function changedStoryCommercialFields(story, body) {
+  return STORY_COMMERCIAL_FIELDS.filter((field) =>
+    body?.[field] !== undefined && !sameStoredStoryValue(field, story?.[field], body[field])
+  );
+}
+
+function rejectEditorStoryCommercialFields(req, res, story) {
+  if (isAdministrator(req.user)) return null;
+  const restricted = changedStoryCommercialFields(story, req.body);
+  if (!restricted.length) return null;
+  res.status(403).json({
+    message: 'La gratuité, la date de publication et la mise en avant des histoires sont réservées aux administrateurs.',
+    code: 'ADMIN_ROLE_REQUIRED',
+    fields: restricted
+  });
+  return res;
+}
+
 // À la création d'une vidéo, un éditeur ne choisit jamais le statut : la
 // création reste un brouillon et la publication passe par la revue.
 function rejectEditorVideoStatusOnCreate(req, res, next) {
@@ -1537,7 +1568,7 @@ router.get('/books/:slug/local-download', authenticate, async (req, res, next) =
     if (!isLocalStorageKey(servedFile.key)) return res.status(404).json({ message: 'Fichier ebook introuvable.' });
     // A transfer that never completed gives the attempt back (second chance).
     res.on('close', () => {
-      if (!res.writableFinished) void releaseDownload(localQuota.entitlementId);
+      if (!res.writableFinished) releaseDownload(localQuota.entitlementId).catch(() => {});
     });
     sendLocalPdf(
       res,
@@ -1563,7 +1594,7 @@ router.get('/books/:slug/sample-download', authenticate, async (req, res, next) 
     const sampleQuota = await enforceDownloadQuota(req, res, book, { consume: true });
     if (!sampleQuota) return;
     res.on('close', () => {
-      if (!res.writableFinished) void releaseDownload(sampleQuota.entitlementId);
+      if (!res.writableFinished) releaseDownload(sampleQuota.entitlementId).catch(() => {});
     });
     sendLocalPdf(
       res,
@@ -3089,6 +3120,7 @@ router.get('/admin/content/review-queue', ...reviewers, async (req, res, next) =
 
 router.post('/admin/content/stories', ...contentEditors, validateBody(schemas.storySchema), async (req, res, next) => {
   try {
+    if (rejectEditorStoryCommercialFields(req, res, STORY_COMMERCIAL_DEFAULTS)) return;
     const slug = await availableSlug(
       (candidate) => assertUniqueSlug(Story, candidate),
       contentSlug(req.body.slug, req.body.title, req.body.translations)
@@ -3105,6 +3137,7 @@ router.patch('/admin/content/stories/:id', ...contentEditors, validateBody(schem
   try {
     const story = await Story.findByPk(parseId(req.params.id, 'Histoire'));
     if (!story) return res.status(404).json({ message: 'Histoire introuvable.' });
+    if (rejectEditorStoryCommercialFields(req, res, story)) return;
     const values = { ...req.body };
     if (values.slug !== undefined || values.title !== undefined || values.translations !== undefined) {
       values.slug = contentSlug(values.slug || story.slug, values.title || story.title, values.translations || story.translations);

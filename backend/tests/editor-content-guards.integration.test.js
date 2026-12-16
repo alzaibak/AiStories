@@ -557,3 +557,73 @@ test('un EDITOR peut toujours modifier un champ éditorial du livre', async () =
   assert.equal(stored.fileStorageKey, originalPdfKey);
   assert.equal(Number(stored.price), 20);
 });
+
+test('un EDITOR ne peut pas modifier la gratuité, la date de publication ni la mise en avant d’une histoire', async () => {
+  const response = await jsonFetch(`/admin/content/stories/${story.id}`, {
+    token: editorToken,
+    method: 'PATCH',
+    body: {
+      isFree: false,
+      publishAt: '2027-01-15T10:00:00.000Z',
+      isStoryOfTheWeek: true
+    }
+  });
+  assert.equal(response.status, 403);
+  assert.equal(response.payload.code, 'ADMIN_ROLE_REQUIRED');
+  assert.deepEqual(response.payload.fields, ['isFree', 'publishAt', 'isStoryOfTheWeek']);
+  const stored = await Story.findByPk(story.id);
+  assert.equal(stored.isFree, true);
+  assert.equal(stored.publishAt, null);
+  assert.equal(stored.isStoryOfTheWeek, false);
+});
+
+test('un EDITOR ne peut pas créer une histoire avec des champs commerciaux', async () => {
+  const slug = `histoire-commerciale-${suffix}`;
+  const response = await jsonFetch('/admin/content/stories', {
+    token: editorToken,
+    method: 'POST',
+    body: {
+      collectionId: collection.id,
+      title: `Histoire commerciale ${suffix}`,
+      slug,
+      summary: 'Tentative de création avec des champs réservés.',
+      type: 'history',
+      sourceBadge: 'historical_source',
+      isFree: true,
+      publishAt: '2027-01-15T10:00:00.000Z',
+      isStoryOfTheWeek: true
+    }
+  });
+  assert.equal(response.status, 403);
+  assert.equal(response.payload.code, 'ADMIN_ROLE_REQUIRED');
+  assert.deepEqual(response.payload.fields, ['isFree', 'publishAt', 'isStoryOfTheWeek']);
+  assert.equal(await Story.count({ where: { slug } }), 0);
+});
+
+test('un EDITOR peut toujours modifier un champ éditorial de l’histoire', async () => {
+  const title = `Histoire garde modifiée ${suffix}`;
+  const response = await jsonFetch(`/admin/content/stories/${story.id}`, {
+    token: editorToken,
+    method: 'PATCH',
+    body: { title, isFree: true, publishAt: null, isStoryOfTheWeek: false }
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.payload));
+  assert.equal(response.payload.title, title);
+  const stored = await Story.findByPk(story.id);
+  assert.equal(stored.title, title);
+  assert.equal(stored.isFree, true);
+});
+
+test('un ADMIN peut modifier les champs commerciaux d’une histoire', async () => {
+  const publishAt = '2027-01-15T10:00:00.000Z';
+  const response = await jsonFetch(`/admin/content/stories/${story.id}`, {
+    token: adminToken,
+    method: 'PATCH',
+    body: { isFree: false, publishAt, isStoryOfTheWeek: true }
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.payload));
+  const stored = await Story.findByPk(story.id);
+  assert.equal(stored.isFree, false);
+  assert.equal(new Date(stored.publishAt).toISOString(), publishAt);
+  assert.equal(stored.isStoryOfTheWeek, true);
+});

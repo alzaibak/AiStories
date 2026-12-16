@@ -40,6 +40,7 @@ const {
 const { sendAuthenticationCode, deliverEmail } = require('../utils/email');
 const { composeEmail } = require('../utils/emailLayout');
 const { recordAudit } = require('../utils/audit');
+const { logSecurityEvent } = require('../utils/securityEvents');
 const { subscriptionIsActive } = require('../utils/contentAccess');
 
 const READER_LOCKOUT_THRESHOLD = 5;
@@ -388,23 +389,54 @@ router.post('/auth/login', validateBody(loginSchema), async (req, res, next) => 
     const email = req.body.email.toLowerCase();
     const user = await User.findOne({ where: { email } });
     if (!user || user.role !== 'READER' || user.status !== 'ACTIVE') {
+      await logSecurityEvent(req, {
+        type: 'reader_login_failed',
+        severity: 'warning',
+        reason: !user ? 'unknown_account' : user.role !== 'READER' ? 'wrong_role' : 'inactive_account',
+        metadata: { accountId: user?.id || null, role: user?.role || null }
+      });
       return res.status(401).json({ message: 'Identifiants invalides ou compte indisponible.' });
     }
     if (user.loginLockedUntil && new Date(user.loginLockedUntil) > new Date()) {
+      await logSecurityEvent(req, {
+        type: 'reader_login_failed',
+        severity: 'warning',
+        reason: 'account_locked',
+        metadata: { accountId: user.id }
+      });
       return res.status(429).json({
         message: 'Compte temporairement verrouillé après plusieurs tentatives. Réessayez plus tard.'
       });
     }
     if (!await verifyPassword(req.body.password, user.passwordHash)) {
-      user.loginFailedAttempts = (user.loginFailedAttempts || 0) + 1;
-      if (user.loginFailedAttempts >= READER_LOCKOUT_THRESHOLD) {
+      const attempts = (user.loginFailedAttempts || 0) + 1;
+      let locked = false;
+      user.loginFailedAttempts = attempts;
+      if (attempts >= READER_LOCKOUT_THRESHOLD) {
         user.loginLockedUntil = new Date(Date.now() + READER_LOCKOUT_DURATION_MS);
         user.loginFailedAttempts = 0;
+        locked = true;
       }
       await user.save();
+      await logSecurityEvent(req, {
+        type: 'reader_login_failed',
+        severity: locked ? 'high' : 'warning',
+        reason: locked ? 'account_lockout_triggered' : 'invalid_password',
+        metadata: {
+          accountId: user.id,
+          attempts: locked ? READER_LOCKOUT_THRESHOLD : attempts,
+          locked
+        }
+      });
       return res.status(401).json({ message: 'Identifiants invalides ou compte indisponible.' });
     }
     if (!user.emailVerifiedAt) {
+      await logSecurityEvent(req, {
+        type: 'reader_login_failed',
+        severity: 'warning',
+        reason: 'email_not_verified',
+        metadata: { accountId: user.id }
+      });
       return res.status(403).json({
         code: 'EMAIL_NOT_VERIFIED',
         message: 'Votre adresse e-mail n’est pas vérifiée. Renvoyez le code pour continuer.',
@@ -821,18 +853,46 @@ router.post('/admin/auth/login', validateBody(loginSchema), async (req, res, nex
     const user = await User.findOne({ where: { email: req.body.email.toLowerCase() } });
     const adminRole = user && ['ADMIN', 'SUPER_ADMIN', 'EDITOR', 'REVIEWER'].includes(user.role);
     if (adminRole && user.adminLockedUntil && new Date(user.adminLockedUntil) > new Date()) {
+      await logSecurityEvent(req, {
+        type: 'admin_login_failed',
+        severity: 'warning',
+        reason: 'account_locked',
+        metadata: { accountId: user.id, role: user.role }
+      });
       return res.status(429).json({ message: 'Compte temporairement verrouillé après plusieurs tentatives. Réessayez plus tard.' });
     }
     const validLogin = Boolean(adminRole && user.status === 'ACTIVE' && user.emailVerifiedAt &&
       await verifyPassword(req.body.password, user.passwordHash));
     if (!validLogin) {
       if (adminRole && user.status === 'ACTIVE') {
-        user.adminLoginFailedAttempts = (user.adminLoginFailedAttempts || 0) + 1;
-        if (user.adminLoginFailedAttempts >= 5) {
+        const attempts = (user.adminLoginFailedAttempts || 0) + 1;
+        let locked = false;
+        user.adminLoginFailedAttempts = attempts;
+        if (attempts >= 5) {
           user.adminLockedUntil = new Date(Date.now() + 15 * 60 * 1000);
           user.adminLoginFailedAttempts = 0;
+          locked = true;
         }
         await user.save();
+        await logSecurityEvent(req, {
+          type: 'admin_login_failed',
+          severity: locked ? 'high' : 'warning',
+          reason: locked ? 'account_lockout_triggered' : 'invalid_password',
+          metadata: {
+            accountId: user.id,
+            role: user.role,
+            attempts: locked ? 5 : attempts,
+            locked
+          }
+        });
+      } else {
+        await logSecurityEvent(req, {
+          type: 'admin_login_failed',
+          severity: 'warning',
+          reason: !user ? 'unknown_account' : !adminRole ? 'wrong_role' :
+            user.status !== 'ACTIVE' ? 'inactive_account' : 'email_not_verified',
+          metadata: { accountId: user?.id || null, role: user?.role || null }
+        });
       }
       return res.status(401).json({ message: 'Identifiants invalides ou compte indisponible.' });
     }
