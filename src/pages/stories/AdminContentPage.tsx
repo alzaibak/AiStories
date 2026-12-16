@@ -525,9 +525,11 @@ export default function AdminContentPage() {
   const isBookForm = location.pathname.startsWith(`/${locale}/admin/shop/books/`) &&
     (location.pathname.endsWith('/new') || location.pathname.endsWith('/edit'));
   // Un éditeur ne modifie jamais le prix ni les fichiers PDF, en création comme
-  // en modification ; seul un administrateur gère ces champs.
+  // en modification ; en modification, les conditions commerciales et de
+  // livraison sont aussi réservées aux administrateurs.
   const isEditorBookForm = isBookForm && user?.role === 'EDITOR';
   const isEditorBookCreate = isEditorBookForm && !bookId;
+  const isEditorBookEdit = isEditorBookForm && Boolean(bookId);
   const isPartForm = location.pathname.endsWith('/parts/new');
   const isStoryForm = location.pathname.endsWith('/content/stories/new') ||
     (location.pathname.includes('/content/stories/') && location.pathname.endsWith('/edit'));
@@ -1380,7 +1382,7 @@ export default function AdminContentPage() {
         <h2 className="mb-5 text-xl font-extrabold text-emerald-950">{bookId ? 'تعديل الكتاب' : pendingBookId ? 'استكمال رفع ملف PDF' : 'إضافة كتاب بلغاته'}</h2>
         {isEditorBookForm && <p role="status" className="mb-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold leading-6 text-amber-900">
           {bookId
-            ? 'سيُحفظ هذا الكتاب دون تغيير السعر أو ملف PDF. يمكن للمسؤول وحده تعديل السعر وإضافة ملف PDF لاحقًا.'
+            ? 'سيُحفظ هذا الكتاب دون تغيير السعر أو ملف PDF. يمكن للمسؤول وحده تعديل السعر والعملة والمخزون والإرجاع والشحن وإضافة ملف PDF لاحقًا.'
             : 'سيُحفظ هذا الكتاب كمسودة بسعر 0 € وبدون ملف PDF. يمكن للمسؤول وحده تعديل السعر وإضافة ملف PDF لاحقًا.'}
         </p>}
         <form onChange={() => setHasUnsavedChanges(true)} onSubmit={saveBook} className="space-y-7">
@@ -1424,8 +1426,8 @@ export default function AdminContentPage() {
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="text-sm font-semibold">{bookForm.availabilityMode === 'digital_only' ? 'سعر الكتاب الإلكتروني' : 'سعر النسخة المطبوعة'}<input required disabled={bookDraftLocked || isEditorBookForm} type="number" min="0" step="0.01" value={isEditorBookCreate ? '0' : bookForm.price} onChange={(event) => setBookForm({ ...bookForm, price: event.target.value })} className={inputClass} /><FieldError errors={errorsFor('book')} field="price" /></label>
               {bookForm.availabilityMode === 'both' && <label className="text-sm font-semibold">سعر الكتاب الإلكتروني (اختياري)<input disabled={bookDraftLocked || isEditorBookForm} type="number" min="0" step="0.01" value={isEditorBookCreate ? '0' : bookForm.digitalPrice} onChange={(event) => setBookForm({ ...bookForm, digitalPrice: event.target.value })} className={inputClass} placeholder="اتركه فارغًا لاستخدام السعر المطبوع" /><FieldError errors={errorsFor('book')} field="digitalPrice" /></label>}
-              <label className="text-sm font-semibold">العملة<input required disabled={bookDraftLocked} minLength={3} maxLength={3} value={bookForm.currency} onChange={(event) => setBookForm({ ...bookForm, currency: event.target.value.toUpperCase() })} className={inputClass} /><FieldError errors={errorsFor('book')} field="currency" /></label>
-              {bookForm.availabilityMode !== 'digital_only' && <label className="text-sm font-semibold">المخزون<input required disabled={bookDraftLocked} type="number" min="0" value={bookForm.stockQuantity} onChange={(event) => setBookForm({ ...bookForm, stockQuantity: event.target.value })} className={inputClass} placeholder="كم نسخة مطبوعة متوفرة؟" /><FieldError errors={errorsFor('book')} field="stockQuantity" /></label>}
+              <label className="text-sm font-semibold">العملة<input required name="currency" data-field="currency" disabled={bookDraftLocked || isEditorBookEdit} minLength={3} maxLength={3} value={bookForm.currency} onChange={(event) => setBookForm({ ...bookForm, currency: event.target.value.toUpperCase() })} className={inputClass} /><FieldError errors={errorsFor('book')} field="currency" /></label>
+              {bookForm.availabilityMode !== 'digital_only' && <label className="text-sm font-semibold">المخزون<input required name="stockQuantity" data-field="stockQuantity" disabled={bookDraftLocked || isEditorBookEdit} type="number" min="0" value={bookForm.stockQuantity} onChange={(event) => setBookForm({ ...bookForm, stockQuantity: event.target.value })} className={inputClass} placeholder="كم نسخة مطبوعة متوفرة؟" /><FieldError errors={errorsFor('book')} field="stockQuantity" /></label>}
             </div>
           </div>
 
@@ -1444,10 +1446,10 @@ export default function AdminContentPage() {
                 <legend className="px-1 text-sm font-bold">الإرجاع والاسترداد</legend>
                 <label className="flex items-start justify-between gap-3 text-sm font-semibold">
                   <span>السماح بإرجاع هذا الكتاب<span className="mt-1 block text-xs font-normal text-slate-500">عند الإيقاف يظهر الكتاب في الطلبات دون زر إرجاع، مع شرح السبب للعميل.</span></span>
-                  <input type="checkbox" checked={bookForm.isReturnable} onChange={(event) => setBookForm({ ...bookForm, isReturnable: event.target.checked })} className="mt-1 h-4 w-4" />
+                  <input type="checkbox" name="isReturnable" data-field="isReturnable" disabled={bookDraftLocked || isEditorBookEdit} checked={bookForm.isReturnable} onChange={(event) => setBookForm({ ...bookForm, isReturnable: event.target.checked })} className="mt-1 h-4 w-4" />
                 </label>
                 <label className="block text-sm font-semibold">مدة إرجاع مخصصة (بالأيام، اختياري)
-                  <input type="number" min="1" max="365" disabled={!bookForm.isReturnable} value={bookForm.returnWindowDays} onChange={(event) => setBookForm({ ...bookForm, returnWindowDays: event.target.value })} className={inputClass} placeholder="اتركه فارغًا لاستخدام المدة الافتراضية للسياسة" />
+                  <input type="number" name="returnWindowDays" data-field="returnWindowDays" min="1" max="365" disabled={bookDraftLocked || isEditorBookEdit || !bookForm.isReturnable} value={bookForm.returnWindowDays} onChange={(event) => setBookForm({ ...bookForm, returnWindowDays: event.target.value })} className={inputClass} placeholder="اتركه فارغًا لاستخدام المدة الافتراضية للسياسة" />
                   <span className="mt-1 block text-xs font-normal text-slate-500">تُحفظ هذه المدة في الطلب عند الشراء ولا تتأثر بتغيير السياسة لاحقًا.</span>
                 </label>
               </fieldset>
@@ -1461,7 +1463,9 @@ export default function AdminContentPage() {
                 <label className="min-w-52 flex-1 text-sm font-semibold">الدول المسموح الشحن إليها (رموز مفصولة بفاصلة)
                   <input
                     dir="ltr"
-                    disabled={bookDraftLocked}
+                    name="shippingCountries"
+                    data-field="shippingCountries"
+                    disabled={bookDraftLocked || isEditorBookEdit}
                     value={bookShipping.countries}
                     onChange={(event) => setBookShipping((current) => ({ ...current, countries: event.target.value.toUpperCase() }))}
                     placeholder="FR,BE,NL"
@@ -1470,7 +1474,8 @@ export default function AdminContentPage() {
                 </label>
                 <button
                   type="button"
-                  disabled={bookDraftLocked}
+                  data-field="shippingFees.europe"
+                  disabled={bookDraftLocked || isEditorBookEdit}
                   onClick={() => setBookShipping((current) => ({
                     ...current,
                     countries: EUROPE_COUNTRIES.join(','),
@@ -1482,12 +1487,12 @@ export default function AdminContentPage() {
                 >أوروبا كلها</button>
               </div>
               <label className="block max-w-xs text-sm font-semibold">توصيل مجاني ابتداءً من (اختياري)
-                <input type="number" min="0" step="0.01" disabled={bookDraftLocked} value={bookShipping.freeOver} onChange={(event) => setBookShipping((current) => ({ ...current, freeOver: event.target.value }))} className={inputClass} placeholder="مثال: 40" />
+                <input type="number" name="shippingFreeOver" data-field="shippingFreeOver" min="0" step="0.01" disabled={bookDraftLocked || isEditorBookEdit} value={bookShipping.freeOver} onChange={(event) => setBookShipping((current) => ({ ...current, freeOver: event.target.value }))} className={inputClass} placeholder="مثال: 40" />
               </label>
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-sm font-bold">سعر التوصيل حسب الدولة</h4>
-                  <button type="button" disabled={bookDraftLocked} onClick={() => setBookShipping((current) => ({ ...current, fees: [...current.fees, { country: '', fee: '' }] }))} className="rounded-xl border border-emerald-800 px-3 py-1.5 text-xs font-bold text-emerald-900 disabled:opacity-50">+ إضافة دولة</button>
+                  <button type="button" data-field="shippingFees.add" disabled={bookDraftLocked || isEditorBookEdit} onClick={() => setBookShipping((current) => ({ ...current, fees: [...current.fees, { country: '', fee: '' }] }))} className="rounded-xl border border-emerald-800 px-3 py-1.5 text-xs font-bold text-emerald-900 disabled:opacity-50">+ إضافة دولة</button>
                 </div>
                 <p className="mt-1 text-xs text-slate-500">لكل دولة مسموحة سعر توصيل خاص بها. لا يمكن حفظ الكتاب إذا بقيت دولة بلا سعر، حتى لا تُشحن مجانًا بالخطأ.</p>
                 {bookShippingCountriesWithoutFee.length > 0 && <div role="alert" className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
@@ -1497,11 +1502,13 @@ export default function AdminContentPage() {
                     {bookShippingCountriesWithoutFee.map((code) => <button
                       key={code}
                       type="button"
+                      data-field={`shippingFees.${code}.quick-add`}
+                      disabled={bookDraftLocked || isEditorBookEdit}
                       onClick={() => setBookShipping((current) => ({
                         ...current,
                         fees: [...current.fees, { country: code, fee: '' }]
                       }))}
-                      className="rounded-lg border border-red-300 bg-white px-2 py-1 text-xs font-bold text-red-800"
+                      className="rounded-lg border border-red-300 bg-white px-2 py-1 text-xs font-bold text-red-800 disabled:opacity-50"
                     >{code} + سعر</button>)}
                   </div>
                 </div>}
@@ -1511,6 +1518,8 @@ export default function AdminContentPage() {
                       <input
                         aria-label="الدولة"
                         dir="ltr"
+                        data-field={`shippingFees.${index}.country`}
+                        disabled={bookDraftLocked || isEditorBookEdit}
                         maxLength={2}
                         value={row.country}
                         onChange={(event) => setBookShipping((current) => ({ ...current, fees: current.fees.map((entry, entryIndex) => entryIndex === index ? { ...entry, country: event.target.value.toUpperCase() } : entry) }))}
@@ -1520,6 +1529,8 @@ export default function AdminContentPage() {
                       <input
                         aria-label="سعر التوصيل"
                         type="number"
+                        data-field={`shippingFees.${index}.fee`}
+                        disabled={bookDraftLocked || isEditorBookEdit}
                         min="0"
                         step="0.01"
                         value={row.fee}
@@ -1527,7 +1538,7 @@ export default function AdminContentPage() {
                         placeholder="سعر التوصيل"
                         className={inputClass}
                       />
-                      <button type="button" aria-label="حذف" onClick={() => setBookShipping((current) => ({ ...current, fees: current.fees.filter((_, entryIndex) => entryIndex !== index) }))} className="rounded-xl border border-red-200 px-3 text-red-700">×</button>
+                      <button type="button" aria-label="حذف" data-field={`shippingFees.${index}.remove`} disabled={bookDraftLocked || isEditorBookEdit} onClick={() => setBookShipping((current) => ({ ...current, fees: current.fees.filter((_, entryIndex) => entryIndex !== index) }))} className="rounded-xl border border-red-200 px-3 text-red-700 disabled:opacity-50">×</button>
                     </div>
                   ))}
                 </div>

@@ -47,6 +47,29 @@ const books = [{
   bookFiles: { ar: { key: 'books/ar.pdf' } }
 }];
 
+const printedBook = {
+  id: 12,
+  title: 'Livre imprimé',
+  description: 'Description',
+  slug: 'livre-imprime',
+  format: 'print',
+  availabilityMode: 'both',
+  price: '20.00',
+  digitalPrice: '8.00',
+  currency: 'EUR',
+  stockQuantity: 5,
+  isReturnable: true,
+  returnWindowDays: 14,
+  isPublished: true,
+  status: 'published',
+  publishedAt: '2026-01-01T00:00:00.000Z',
+  fileStorageKey: null,
+  bookFiles: {},
+  shippingCountries: ['FR'],
+  shippingFees: { FR: '5.00' },
+  shippingFreeOver: '40.00'
+};
+
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
 
@@ -87,7 +110,7 @@ async function fillTitleAndSubmit(title: string) {
 beforeEach(() => {
   auth.role = 'ADMIN';
   apiMock.get.mockImplementation((path: string) => {
-    if (path === '/admin/content/books') return Promise.resolve(books);
+    if (path === '/admin/content/books') return Promise.resolve([...books, printedBook]);
     return Promise.resolve([]);
   });
 });
@@ -201,6 +224,69 @@ describe('accès à la création de livre', () => {
     expect(patchCall?.[1]).toMatchObject({ title: 'Livre existant modifié', price: 12 });
     expect(apiMock.uploadFile).not.toHaveBeenCalled();
     expect(apiMock.post).not.toHaveBeenCalled();
+  });
+
+  it('désactive les champs commerciaux et de livraison pour un éditeur en modification avec un message clair', async () => {
+    auth.role = 'EDITOR';
+    apiMock.patch.mockResolvedValue(printedBook);
+    await renderAt('/fr/admin/shop/books/12/edit');
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    expect(container?.textContent).toContain('Ce livre sera enregistré sans modification du prix ni du fichier PDF.');
+    expect(container?.textContent).toContain('Seul un administrateur peut modifier la devise, le stock, les retours, la livraison et ajouter un PDF plus tard.');
+
+    const fields = [
+      'currency',
+      'stockQuantity',
+      'isReturnable',
+      'returnWindowDays',
+      'shippingCountries',
+      'shippingFreeOver',
+      'shippingFees.0.country',
+      'shippingFees.0.fee'
+    ];
+    for (const field of fields) {
+      const input = container?.querySelector<HTMLInputElement>(`[data-field="${field}"]`);
+      expect(input, field).not.toBeNull();
+      expect(input?.disabled, field).toBe(true);
+    }
+    expect(container?.querySelector<HTMLInputElement>('[data-field="currency"]')?.value).toBe('EUR');
+    expect(container?.querySelector<HTMLInputElement>('[data-field="stockQuantity"]')?.value).toBe('5');
+    expect(container?.querySelector<HTMLInputElement>('[data-field="isReturnable"]')?.checked).toBe(true);
+    expect(container?.querySelector<HTMLInputElement>('[data-field="returnWindowDays"]')?.value).toBe('14');
+    expect(container?.querySelector<HTMLInputElement>('[data-field="shippingCountries"]')?.value).toBe('FR');
+    expect(Number(container?.querySelector<HTMLInputElement>('[data-field="shippingFreeOver"]')?.value)).toBe(40);
+
+    for (const field of ['shippingFees.europe', 'shippingFees.add', 'shippingFees.0.remove']) {
+      const button = container?.querySelector<HTMLButtonElement>(`button[data-field="${field}"]`);
+      expect(button, field).not.toBeNull();
+      expect(button?.disabled, field).toBe(true);
+    }
+  });
+
+  it('laisse les champs commerciaux et de livraison actifs pour un administrateur en modification', async () => {
+    apiMock.patch.mockResolvedValue(printedBook);
+    await renderAt('/fr/admin/shop/books/12/edit');
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    expect(container?.textContent).not.toContain('Seul un administrateur peut modifier la devise, le stock, les retours, la livraison');
+    for (const field of [
+      'currency',
+      'stockQuantity',
+      'isReturnable',
+      'returnWindowDays',
+      'shippingCountries',
+      'shippingFreeOver',
+      'shippingFees.0.country',
+      'shippingFees.0.fee'
+    ]) {
+      const input = container?.querySelector<HTMLInputElement>(`[data-field="${field}"]`);
+      expect(input, field).not.toBeNull();
+      expect(input?.disabled, field).toBe(false);
+    }
+    for (const field of ['shippingFees.europe', 'shippingFees.add', 'shippingFees.0.remove']) {
+      expect(container?.querySelector<HTMLButtonElement>(`button[data-field="${field}"]`)?.disabled, field).toBe(false);
+    }
   });
 
   it('laisse le prix et l’upload PDF actifs pour un administrateur en modification', async () => {
