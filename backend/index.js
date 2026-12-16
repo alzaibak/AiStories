@@ -8,8 +8,10 @@ const { apiErrorResponse, requestLanguage } = require('./utils/apiErrors');
 const { loadEnvironment, assertRequiredEnvironment } = require('./config/environment');
 loadEnvironment();
 const sequelize = require('./config/database');
+const { User } = require('./models');
 const runMigrations = require('./migrate');
 const { logError } = require('./utils/errorLogging');
+const { cleanupExpiredRevokedSessions } = require('./utils/sessionRevocation');
 const { processDueReminders } = require('./utils/reminders');
 const { processReturnDeadlines } = require('./utils/returns/service');
 const {
@@ -28,6 +30,7 @@ let reminderTimer;
 let mysteryBoxTimer;
 let returnTimer;
 let paymentTimer;
+let sessionRevocationTimer;
 app.disable('x-powered-by');
 // Derrière un reverse proxy, `req.ip` (limiteurs, journalisation) et
 // `req.secure` ne sont corrects qu'avec `trust proxy`. Désactivé par défaut :
@@ -373,6 +376,11 @@ async function startServer() {
   // de tout dossier statique. Un échec d’écriture doit arrêter le serveur tout de suite.
   await ensureLocalStorageDirectories();
   console.info(`Stockage privé local prêt : ${getLocalStorageDirectory()}`);
+  try {
+    await runSessionRevocationCleanup();
+  } catch (error) {
+    logError('Échec du nettoyage des sessions révoquées au démarrage :', error);
+  }
   const port = Number(process.env.PORT) || 5000;
   const server = createApiServer();
   server.listen(port, '0.0.0.0', () => console.info(`API Islamic Stories à l’écoute sur le port ${port}.`));
@@ -380,7 +388,38 @@ async function startServer() {
   startMysteryBoxScheduler();
   startReturnScheduler();
   startPaymentScheduler();
+  startSessionRevocationCleanupScheduler();
   return server;
+}
+
+async function runSessionRevocationCleanup() {
+  const result = await cleanupExpiredRevokedSessions(User);
+  if (result.entries) {
+    console.info(`Sessions révoquées : ${result.entries} entrée(s) expirée(s) supprimée(s) sur ${result.users} compte(s).`);
+  }
+  return result;
+}
+
+function startSessionRevocationCleanupScheduler() {
+  if (sessionRevocationTimer) return sessionRevocationTimer;
+  const interval = Number(process.env.SESSION_REVOCATION_CLEANUP_INTERVAL_MS || 86400000);
+  if (!Number.isInteger(interval) || interval < 60000 || interval > 604800000) {
+    throw new Error('SESSION_REVOCATION_CLEANUP_INTERVAL_MS must be between 60000 and 604800000.');
+  }
+  let running = false;
+  sessionRevocationTimer = setInterval(async () => {
+    if (running) return;
+    running = true;
+    try {
+      await runSessionRevocationCleanup();
+    } catch (error) {
+      logError('Échec du nettoyage périodique des sessions révoquées :', error);
+    } finally {
+      running = false;
+    }
+  }, interval);
+  sessionRevocationTimer.unref();
+  return sessionRevocationTimer;
 }
 
 function startPaymentScheduler() {
@@ -498,5 +537,6 @@ module.exports = {
   startServer,
   startReminderScheduler,
   startMysteryBoxScheduler,
-  startReturnScheduler
+  startReturnScheduler,
+  startSessionRevocationCleanupScheduler
 };

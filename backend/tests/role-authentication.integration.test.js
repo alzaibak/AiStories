@@ -889,6 +889,27 @@ test('la déconnexion révoque le jeton copié sans déconnecter les autres appa
   assert.equal((await env.request('GET', '/auth/me', { token: secondToken })).status, 401);
 });
 
+test('le nettoyage supprime les révocations expirées et garde les sessions actives', async () => {
+  const env = await ready;
+  const reader = await env.createReader({ email: 'nettoyage-sessions@exemple.test' });
+  const now = Math.floor(Date.now() / 1000);
+  await env.models.User.update({
+    revokedSessions: [
+      { jti: 'expiree-1', exp: now - 3600 },
+      { jti: 'active-1', exp: now + 3600 },
+      { jti: 'expiree-2', exp: now - 1 }
+    ]
+  }, { where: { id: reader.id } });
+
+  const { cleanupExpiredRevokedSessions } = require('../utils/sessionRevocation');
+  const result = await cleanupExpiredRevokedSessions(env.models.User, { nowSeconds: now });
+
+  assert.equal(result.users, 1);
+  assert.equal(result.entries, 2);
+  const fresh = await env.models.User.findByPk(reader.id);
+  assert.deepEqual(fresh.revokedSessions, [{ jti: 'active-1', exp: now + 3600 }]);
+});
+
 test('la connexion administrateur par code pose le cookie de session HttpOnly', async () => {
   const env = await ready;
   const admin = await env.createAdmin('SUPER_ADMIN', { email: 'cookie-admin@exemple.test' });
