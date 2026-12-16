@@ -83,9 +83,9 @@ test('story images accept responsive metadata and reject out-of-range focal poin
     summary: 'ملخص',
     type: 'history',
     sourceBadge: 'historical_source',
-    coverImage: 'https://cdn.example.com/cover.webp',
-    heroImage: 'https://cdn.example.com/hero.webp',
-    socialImage: 'https://cdn.example.com/social.jpg',
+    coverImage: 'https://api.dipahnt.fr/uploads/public/covers/cover.webp',
+    heroImage: 'https://api.dipahnt.fr/uploads/public/covers/hero.webp',
+    socialImage: 'https://api.dipahnt.fr/uploads/public/covers/social.jpg',
     coverAlt: { ar: 'غلاف', en: 'Cover', fr: 'Couverture' },
     focalPoint: { x: 40, y: 30 },
     imageCredit: 'Équipe éditoriale',
@@ -94,6 +94,111 @@ test('story images accept responsive metadata and reject out-of-range focal poin
   assert.equal(schemas.storySchema.safeParse(story).success, true);
   assert.equal(schemas.storySchema.safeParse({ ...story, focalPoint: { x: 140, y: 30 } }).success, false);
   assert.equal(schemas.storySchema.safeParse({ ...story, coverImage: 'javascript:alert(1)' }).success, false);
+});
+
+test('les images et sous-titres externes sont limités aux domaines média autorisés', () => {
+  const story = {
+    collectionId: 1,
+    title: 'قصة',
+    summary: 'ملخص',
+    type: 'history',
+    sourceBadge: 'historical_source',
+    coverImage: 'https://api.dipahnt.fr/uploads/public/covers/cover.webp',
+    heroImage: '/uploads/public/covers/hero.webp',
+    coverAlt: { ar: 'غلاف' }
+  };
+  assert.equal(schemas.storySchema.safeParse(story).success, true);
+  for (const url of [
+    'https://evil.example/cover.webp',
+    'https://api.dipahnt.fr.evil.example/cover.webp',
+    'https://user:pass@api.dipahnt.fr/cover.webp',
+    'http://api.dipahnt.fr/cover.webp',
+    'https://api.dipahnt.fr:8443/cover.webp'
+  ]) {
+    assert.equal(schemas.storySchema.safeParse({ ...story, coverImage: url }).success, false, url);
+  }
+
+  const collection = {
+    title: 'Collection',
+    translations: {},
+    coverImage: 'https://api.dipahnt.fr/uploads/public/covers/collection.webp'
+  };
+  assert.equal(schemas.collectionSchema.safeParse(collection).success, true);
+  assert.equal(
+    schemas.collectionSchema.safeParse({ ...collection, bannerImage: 'https://evil.example/banner.webp' }).success,
+    false
+  );
+
+  const part = {
+    partNumber: 1,
+    title: 'Partie',
+    endingHook: 'Hook',
+    blocks: [{
+      type: 'image',
+      image: { url: 'https://api.dipahnt.fr/uploads/public/covers/part.webp' },
+      alt: { ar: 'صورة' }
+    }]
+  };
+  assert.equal(schemas.partSchema.safeParse(part).success, true);
+  assert.equal(schemas.partSchema.safeParse({
+    ...part,
+    blocks: [{ type: 'image', image: { url: 'https://evil.example/part.webp' }, alt: { ar: 'صورة' } }]
+  }).success, false);
+
+  const video = {
+    title: 'فيديو',
+    translations: { ar: { title: 'فيديو' } },
+    episodeNumber: 1,
+    videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    depictionPolicyConfirmed: true,
+    subtitles: { fr: 'https://api.dipahnt.fr/uploads/public/covers/fr.vtt' },
+    thumbnail: '/uploads/public/covers/thumb.webp'
+  };
+  assert.equal(schemas.videoSchema.safeParse(video).success, true);
+  assert.equal(
+    schemas.videoSchema.safeParse({ ...video, subtitles: { fr: 'https://evil.example/fr.vtt' } }).success,
+    false
+  );
+  assert.equal(
+    schemas.videoSchema.safeParse({ ...video, thumbnail: 'https://evil.example/thumb.webp' }).success,
+    false
+  );
+
+  const book = {
+    title: 'Livre',
+    translations: {},
+    price: 10,
+    cover: 'https://api.dipahnt.fr/uploads/public/covers/book.webp'
+  };
+  assert.equal(schemas.bookSchema.safeParse(book).success, true);
+  assert.equal(
+    schemas.bookSchema.safeParse({ ...book, cover: 'https://evil.example/book.webp' }).success,
+    false
+  );
+
+  const media = {
+    mediaType: 'image',
+    fileName: 'image.webp',
+    externalUrl: 'https://api.dipahnt.fr/uploads/public/covers/image.webp',
+    depictionPolicyConfirmed: true
+  };
+  assert.equal(schemas.mediaSchema.safeParse(media).success, true);
+  assert.equal(
+    schemas.mediaSchema.safeParse({ ...media, externalUrl: 'https://evil.example/image.webp' }).success,
+    false
+  );
+
+  const previousOrigins = process.env.MEDIA_ALLOWED_ORIGINS;
+  process.env.MEDIA_ALLOWED_ORIGINS = 'https://cdn.example.test';
+  try {
+    assert.equal(
+      schemas.storySchema.safeParse({ ...story, coverImage: 'https://cdn.example.test/cover.webp' }).success,
+      true
+    );
+  } finally {
+    if (previousOrigins === undefined) delete process.env.MEDIA_ALLOWED_ORIGINS;
+    else process.env.MEDIA_ALLOWED_ORIGINS = previousOrigins;
+  }
 });
 
 test('empty optional story image fields are accepted as no image', () => {

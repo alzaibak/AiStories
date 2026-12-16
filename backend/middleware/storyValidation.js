@@ -1,23 +1,21 @@
 const { z } = require('zod');
+const { isAllowedImageUrl, isAllowedMediaUrl } = require('../utils/mediaOrigins');
 const slugValue = z.string().trim().min(2).max(255).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 
 // An empty slug from the form means "generate one from the title".
 const optionalSlugValue = z.preprocess((value) => (typeof value === 'string' && !value.trim() ? undefined : value), slugValue.optional());
 
 const slug = optionalSlugValue;
-const uploadedPublicImage = /^\/uploads\/public\/covers\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.(?:webp|jpe?g|png)$/;
-const httpUrl = z.string().trim().max(1000).refine((value) => {
-  // The upload pipeline stores same-origin paths when no CDN base URL is set.
-  if (uploadedPublicImage.test(value)) return true;
+const absoluteHttpUrl = z.string().trim().max(1000).refine((value) => {
   try {
     return ['http:', 'https:'].includes(new URL(value).protocol);
   } catch {
     return false;
   }
 }, {
-  message: 'Une URL HTTP/HTTPS ou une image téléversée est requise.'
+  message: 'Une URL HTTP/HTTPS valide est requise.'
 });
-const embeddableVideoUrl = httpUrl.refine((value) => {
+const embeddableVideoUrl = absoluteHttpUrl.refine((value) => {
   try {
     const { hostname } = new URL(value);
     return hostname === 'youtu.be' || hostname === 'youtube.com' || hostname.endsWith('.youtube.com') ||
@@ -26,11 +24,27 @@ const embeddableVideoUrl = httpUrl.refine((value) => {
     return false;
   }
 }, { message: 'Utilisez un lien YouTube ou Vimeo autorisé.' });
+// Seules les origines média autorisées (API, CDN configuré) et les fichiers
+// téléversés sur l'origine du site sont acceptés : la CSP n'a plus de `https:`.
+const imageUrl = z.string().trim().max(1000).refine((value) => isAllowedImageUrl(value), {
+  message: 'Image non autorisée : utilisez un fichier téléversé ou un domaine média autorisé.'
+});
+const mediaUrl = z.string().trim().max(1000).refine((value) => isAllowedMediaUrl(value), {
+  message: 'Média non autorisé : utilisez un fichier téléversé ou un domaine média autorisé.'
+});
 // Optional image pickers submit an empty string when no image is selected.
 // Treat it as "no image" instead of rejecting an otherwise valid draft.
-const optionalHttpUrl = z.preprocess(
+const optionalImageUrl = z.preprocess(
   (value) => (typeof value === 'string' && !value.trim() ? null : value),
-  httpUrl.nullable().optional()
+  imageUrl.nullable().optional()
+);
+const optionalMediaUrl = z.preprocess(
+  (value) => (typeof value === 'string' && !value.trim() ? null : value),
+  mediaUrl.nullable().optional()
+);
+const optionalSubtitleUrl = z.preprocess(
+  (value) => (typeof value === 'string' && !value.trim() ? undefined : value),
+  mediaUrl.optional()
 );
 const imageVariants = z.preprocess(
   (value) => (Array.isArray(value)
@@ -38,7 +52,7 @@ const imageVariants = z.preprocess(
     : value),
   z.array(z.object({
     width: z.number().int().positive().max(4000),
-    url: httpUrl
+    url: imageUrl
   })).max(10).optional()
 );
 const sourceReference = z.object({
@@ -70,9 +84,9 @@ const collectionSchema = z.object({
   title: z.string().trim().min(1).max(255),
   slug,
   description: z.string().max(10000).nullable().optional(),
-  cover: optionalHttpUrl,
-  coverImage: optionalHttpUrl,
-  bannerImage: optionalHttpUrl,
+  cover: optionalImageUrl,
+  coverImage: optionalImageUrl,
+  bannerImage: optionalImageUrl,
   coverAlt: optionalLocalizedValue(300).optional(),
   bannerAlt: optionalLocalizedValue(300).optional(),
   focalPoint: z.object({ x: z.number().min(0).max(100), y: z.number().min(0).max(100) }).optional(),
@@ -88,10 +102,10 @@ const storySchema = z.object({
   title: z.string().trim().min(1).max(255),
   slug,
   summary: z.string().trim().min(1).max(10000),
-  cover: optionalHttpUrl,
-  coverImage: optionalHttpUrl,
-  heroImage: optionalHttpUrl,
-  socialImage: optionalHttpUrl,
+  cover: optionalImageUrl,
+  coverImage: optionalImageUrl,
+  heroImage: optionalImageUrl,
+  socialImage: optionalImageUrl,
   coverAlt: optionalLocalizedValue(300).optional(),
   coverVariants: imageVariants,
   focalPoint: z.object({ x: z.number().min(0).max(100), y: z.number().min(0).max(100) }).optional(),
@@ -121,8 +135,8 @@ const blockLocalizedText = (max) => z.object({
 });
 
 const partBlockImage = z.object({
-  url: httpUrl,
-  thumbUrl: httpUrl.optional().default(''),
+  url: imageUrl,
+  thumbUrl: imageUrl.optional().default(''),
   width: z.number().int().nonnegative().max(20000).optional().default(0),
   height: z.number().int().nonnegative().max(20000).optional().default(0),
   placeholder: z.string().max(8000).optional().default('')
@@ -170,7 +184,7 @@ const partSchema = z.object({
   title: z.string().trim().min(1).max(255),
   content: z.string().trim().max(1000000).optional().default(''),
   blocks: partBlocksSchema.optional(),
-  illustrationImage: optionalHttpUrl,
+  illustrationImage: optionalImageUrl,
   illustrationAlt: optionalLocalizedValue(300).optional(),
   translations: translationsSchema(['title', 'content', 'endingHook']),
   estimatedReadingMinutes: z.number().int().min(1).max(120).default(5),
@@ -205,12 +219,12 @@ const videoFieldsSchema = z.object({
     }).optional()
   }),
   subtitles: z.object({
-    ar: httpUrl.optional(),
-    en: httpUrl.optional(),
-    fr: httpUrl.optional()
+    ar: optionalSubtitleUrl,
+    en: optionalSubtitleUrl,
+    fr: optionalSubtitleUrl
   }).optional(),
   durationSeconds: z.number().int().positive().max(3600).nullable().optional(),
-  thumbnail: optionalHttpUrl,
+  thumbnail: optionalImageUrl,
   episodeNumber: z.number().int().positive(),
   isFree: z.boolean().optional(),
   status: z.enum(['draft', 'in_review', 'published', 'rejected', 'archived']).optional(),
@@ -318,7 +332,7 @@ const bookSchema = z.object({
   title: z.string().trim().min(1).max(255),
   slug,
   description: z.string().max(10000).nullable().optional(),
-  cover: optionalHttpUrl,
+  cover: optionalImageUrl,
   coverAlt: optionalLocalizedValue(300).optional(),
   translations: translationsSchema(['title', 'description']),
   // `format` is now derived from the availability mode; it stays accepted so
@@ -359,7 +373,7 @@ const mediaSchema = z.object({
   mediaType: z.enum(['image', 'audio', 'video', 'ebook', 'cover', 'thumbnail']),
   fileName: z.string().trim().min(1).max(255),
   storageKey: z.string().trim().min(1).max(1024).nullable().optional(),
-  externalUrl: optionalHttpUrl,
+  externalUrl: optionalMediaUrl,
   mimeType: z.string().max(150).nullable().optional(),
   depictionPolicyConfirmed: z.literal(true),
   metadata: z.record(z.string(), z.unknown()).optional()
@@ -393,7 +407,7 @@ const styleGuideSchema = z.object({
   notes: z.string().trim().min(1).max(20000),
   referenceImages: z.preprocess(
     (value) => (Array.isArray(value) ? value.filter((entry) => typeof entry !== 'string' || entry.trim()) : value),
-    z.array(httpUrl).max(100).optional()
+    z.array(imageUrl).max(100).optional()
   ),
   isActive: z.boolean().optional()
 });
@@ -570,8 +584,8 @@ const donationCampaignSchema = z.object({
   summary: optionalLocalizedValue(2000).optional(),
   goalAmount: z.number().positive().max(99999999.99),
   currency: z.string().trim().length(3).regex(/^[A-Za-z]{3}$/).transform((value) => value.toUpperCase()).default('EUR'),
-  coverImage: optionalHttpUrl,
-  bannerImage: optionalHttpUrl,
+  coverImage: optionalImageUrl,
+  bannerImage: optionalImageUrl,
   campaignType: z.enum(['amount_goal', 'items_goal', 'both']).optional(),
   targetUnits: z.number().int().positive().max(10000000).nullable().optional(),
   unitName: optionalLocalizedValue(60).optional(),
@@ -636,7 +650,7 @@ const distributionPlaceSchema = z.object({
   distributionDate: z.string().datetime().nullable().optional(),
   notes: z.string().trim().max(5000).optional(),
   reportText: z.string().trim().max(10000).optional(),
-  images: z.array(httpUrl).max(20).optional(),
+  images: z.array(imageUrl).max(20).optional(),
   consentConfirmed: z.boolean().optional(),
   isPublic: z.boolean().optional()
 }).strict();
@@ -647,7 +661,7 @@ const campaignUpdateSchema = z.object({
     en: z.object({ title: z.string().trim().max(255).optional().default(''), body: z.string().trim().max(10000).optional().default('') }).optional(),
     fr: z.object({ title: z.string().trim().max(255).optional().default(''), body: z.string().trim().max(10000).optional().default('') }).optional()
   }),
-  images: z.array(httpUrl).max(20).optional(),
+  images: z.array(imageUrl).max(20).optional(),
   publishedAt: z.string().datetime().nullable().optional()
 }).strict();
 

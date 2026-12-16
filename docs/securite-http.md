@@ -59,9 +59,9 @@ X-Frame-Options: DENY
 Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none';
   script-src 'self' https://js.stripe.com https://*.js.stripe.com https://checkout.stripe.com;
   script-src-attr 'none'; style-src 'self' 'unsafe-inline';
-  img-src 'self' data: blob: https://api.dipahnt.fr https:; font-src 'self';
+  img-src 'self' data: blob: https://api.dipahnt.fr; font-src 'self';
   connect-src 'self' https://api.dipahnt.fr https://api.stripe.com https://checkout.stripe.com https://link.com https://*.link.com;
-  media-src 'self' blob: https://api.dipahnt.fr https:;
+  media-src 'self' blob: https://api.dipahnt.fr;
   frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://checkout.stripe.com https://link.com https://*.link.com;
   form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests;
   report-uri https://api.dipahnt.fr/api/v1/csp-report
@@ -71,9 +71,11 @@ Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none';
 - **Stripe embarqué** : les dons utilisent Checkout embarqué (`@stripe/stripe-js`), donc `js.stripe.com`,
   `*.js.stripe.com`, `hooks.stripe.com`, `checkout.stripe.com`, `api.stripe.com` et `link.com` sont
   autorisés. Les paiements de livres et d'abonnements restent des redirections.
-- **Images et médias** : `img-src https:` couvre les couvertures externes saisies dans l'admin et les
-  visuels Stripe ; `media-src https:` couvre les sous-titres externes et `https://api.dipahnt.fr` les
-  vidéos servies par l'API.
+- **Images et médias** : `img-src` et `media-src` n'autorisent plus tout `https:`. Les images et
+  sous-titres externes sont validés côté serveur (`backend/utils/mediaOrigins.js`) contre les origines
+  média autorisées : `https://api.dipahnt.fr`, `PUBLIC_MEDIA_BASE_URL`/`API_PUBLIC_URL` si configurées,
+  et `MEDIA_ALLOWED_ORIGINS` pour un CDN éventuel. Les chemins téléversés restent servis par l'API
+  (`'self'` et `https://api.dipahnt.fr`).
 - **Collecte branchée** : `report-uri https://api.dipahnt.fr/api/v1/csp-report` dans les deux `_headers`,
   servi par `backend/routes/cspReports.js` (60 req/min, champs tronqués à 400 caractères, paramètres d'URL
   retirés). Voir §3.4.
@@ -187,7 +189,7 @@ Pas de `credentials: true` — cohérent avec l'authentification par jeton.
 | H4 | Google Fonts chargé depuis un tiers | **Clos** | Import retiré, polices locales, `font-src 'self'`. |
 | H5 | `Permissions-Policy` absent de l'API | **Ouvert** | Helmet ne le pose pas : l'ajouter (même valeur que le site). |
 | H6 | CORP `same-origin` sur `/uploads/public` | **Corrigé le 3 décembre 2026** | `cross-origin-resource-policy: same-origin` s'appliquait aux médias publics : une image affichée depuis `www` ou l'admin pouvait être bloquée. Le montage `/uploads/public` envoie désormais `cross-origin`, le reste de l'API garde `same-origin` (`backend/index.js`, `tests/public-media-corp.test.js`). |
-| H7 | CSP sans l'origine API dans `media-src` | **Clos** | `media-src` autorise `https://api.dipahnt.fr` sur le site public et l'admin ; `media-src https:` couvre aussi les sous-titres externes côté public. |
+| H7 | CSP sans l'origine API dans `media-src` | **Clos** | `media-src` autorise `https://api.dipahnt.fr` sur le site public et l'admin, sans wildcard `https:`. Les sous-titres externes doivent pointer vers une origine média autorisée, contrôlée côté serveur (`backend/utils/mediaOrigins.js`). |
 | H8 | CORS : méthodes et en-têtes non limités | **Ouvert** | Annoncer une liste fermée de méthodes et d'en-têtes + `maxAge: 600`. |
 | H9 | Swagger public et cassé par la CSP | **Ouvert** | `/api/v1/docs` et `/openapi.json` publics ; le script inline de Swagger UI est bloqué. Réserver à `NODE_ENV !== 'production'` ou à un rôle `ADMIN`, ou CSP dédiée à nonce. |
 | H10 | HSTS non prouvé sur le site | **Partiel** | Présent dans `_headers`, mais l'hôte doit réellement servir HTTPS et propager le fichier : à vérifier par `curl -sI` en préprod. Pas de `preload` (à décider). |
@@ -216,10 +218,10 @@ Pas de `credentials: true` — cohérent avec l'authentification par jeton.
 **Appliqué le 16 décembre 2026.** `public/_headers` contient la politique finale :
 
 1. `Content-Security-Policy` remplace `Content-Security-Policy-Report-Only` ;
-2. `media-src 'self' blob: https://api.dipahnt.fr https:` couvre les vidéos de l'API et les sous-titres externes ;
+2. `media-src 'self' blob: https://api.dipahnt.fr` couvre les vidéos servies par l'API et les sous-titres validés sur les origines autorisées ;
 3. `report-uri https://api.dipahnt.fr/api/v1/csp-report` reste branché ;
 4. `script-src`, `frame-src` et `connect-src` autorisent les origines Stripe nécessaires au Checkout embarqué ;
-5. `img-src https:` couvre les images externes saisies dans l'admin.
+5. `img-src 'self' data: blob: https://api.dipahnt.fr` couvre les images téléversées ou validées sur les origines autorisées.
 
 ### 3.2 Stripe : origines du Checkout embarqué
 
@@ -233,7 +235,7 @@ et d'abonnements restent des redirections et n'ajoutent rien.
 script-src 'self' https://js.stripe.com https://*.js.stripe.com https://checkout.stripe.com;
 frame-src  https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://checkout.stripe.com https://link.com https://*.link.com;
 connect-src 'self' https://api.dipahnt.fr https://api.stripe.com https://checkout.stripe.com https://link.com https://*.link.com;
-img-src 'self' data: blob: https://api.dipahnt.fr https:;
+img-src 'self' data: blob: https://api.dipahnt.fr;
 ```
 
 ### 3.3 SPA d'administration — en-têtes dédiés
@@ -252,7 +254,7 @@ img-src 'self' data: blob: https://api.dipahnt.fr https:;
   X-Frame-Options: DENY
   Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none';
     script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline';
-    img-src 'self' data: blob: https://api.dipahnt.fr https:; font-src 'self';
+    img-src 'self' data: blob: https://api.dipahnt.fr; font-src 'self';
     connect-src 'self' https://api.dipahnt.fr; media-src 'self' blob: https://api.dipahnt.fr;
     form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests;
     report-uri https://api.dipahnt.fr/api/v1/csp-report

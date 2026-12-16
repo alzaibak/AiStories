@@ -13,7 +13,7 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), payment=(self), interest-cohort=()
   Cross-Origin-Opener-Policy: same-origin
   X-Frame-Options: DENY
-  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' https://js.stripe.com https://*.js.stripe.com https://checkout.stripe.com; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://api.dipahnt.fr https:; font-src 'self'; connect-src 'self' https://api.dipahnt.fr https://api.stripe.com https://checkout.stripe.com https://link.com https://*.link.com; media-src 'self' blob: https://api.dipahnt.fr https:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://checkout.stripe.com https://link.com https://*.link.com; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests; report-uri https://api.dipahnt.fr/api/v1/csp-report
+  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' https://js.stripe.com https://*.js.stripe.com https://checkout.stripe.com; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://api.dipahnt.fr; font-src 'self'; connect-src 'self' https://api.dipahnt.fr https://api.stripe.com https://checkout.stripe.com https://link.com https://*.link.com; media-src 'self' blob: https://api.dipahnt.fr; frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://checkout.stripe.com https://link.com https://*.link.com; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests; report-uri https://api.dipahnt.fr/api/v1/csp-report
 
 # Pages privées : signal porté par l'en-tête, pas par robots.txt. Un chemin
 # interdit dans robots.txt n'est jamais exploré, donc un noindex n'y serait pas
@@ -67,7 +67,8 @@
 #     POST /api/v1/csp-report (journalisé, nettoyé des paramètres d'URL, 60/min) ;
 #   - fait le 16 décembre 2026 : Checkout embarqué adopté pour les dons, donc
 #     js.stripe.com, *.js.stripe.com, hooks.stripe.com, checkout.stripe.com,
-#     api.stripe.com et link.com sont autorisés. Les images externes saisies
-#     dans l'admin et les sous-titres externes gardent `img-src https:` et
-#     `media-src https:`. Les vidéos servies par l'API sont couvertes par
-#     `media-src https://api.dipahnt.fr`.
+#     api.stripe.com et link.com sont autorisés. Les images et sous-titres
+#     sont validés côté serveur contre les origines média autorisées :
+#     `img-src` et `media-src` listent donc `https://api.dipahnt.fr` sans
+#     wildcard `https:`. Ajoutez ici l'origine d'un CDN éventuel
+#     (`PUBLIC_MEDIA_BASE_URL` ou `MEDIA_ALLOWED_ORIGINS`).

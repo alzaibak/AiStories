@@ -1,4 +1,13 @@
 const { z } = require('zod');
+const { isAllowedImageUrl } = require('../utils/mediaOrigins');
+
+const imageUrlValue = z.string().trim().max(1000).refine((value) => isAllowedImageUrl(value), {
+  message: 'Image non autorisée : utilisez un fichier téléversé ou un domaine média autorisé.'
+});
+const optionalImageUrl = z.preprocess(
+  (value) => (typeof value === 'string' && !value.trim() ? null : value),
+  imageUrlValue.nullable().optional()
+);
 
 const hexColor = z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, 'Use a #RRGGBB colour.');
 const countryCode = z.string().trim().length(2).transform((value) => value.toUpperCase());
@@ -48,7 +57,7 @@ const promoBlockSchema = z.object({
   type: z.enum(['text', 'image']),
   title: promoText(200),
   body: promoText(4000),
-  imageUrl: z.string().trim().max(1000).nullable().optional(),
+  imageUrl: optionalImageUrl,
   imageAlt: z.string().trim().max(255).nullable().optional()
 });
 
@@ -64,7 +73,7 @@ const itemSchema = z.object({
   teaserText: z.string().trim().max(500).nullable().optional(),
   translations: itemTranslations,
   estimatedValue: z.number().min(0).max(1000000).nullable().optional(),
-  imageUrl: z.string().trim().max(1000).nullable().optional(),
+  imageUrl: optionalImageUrl,
   isHiddenBeforePurchase: z.boolean().optional(),
   sortOrder: z.number().int().min(0).max(1000).optional(),
   weightGrams: z.number().int().min(0).max(100000).nullable().optional(),
@@ -102,7 +111,7 @@ const appearanceSchema = z.object({
   animationStyle: z.enum(['shimmer', 'pulse', 'sparkle', 'none']).optional(),
   showCountdownInHeader: z.boolean().optional(),
   almostSoldOutThreshold: z.number().int().min(0).max(100000).nullable().optional(),
-  bannerImage: z.string().trim().max(1000).nullable().optional(),
+  bannerImage: optionalImageUrl,
   seasonPatternStyle: z.string().trim().max(40).optional()
 });
 

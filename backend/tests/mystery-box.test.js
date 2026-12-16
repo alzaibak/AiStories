@@ -366,7 +366,7 @@ test('the admin schema accepts promo blocks and rejects unknown block types', ()
     price: 20,
     promoBlocks: [
       { type: 'text', title: { ar: 'عنوان' }, body: { ar: 'نص ترويجي' } },
-      { type: 'image', imageUrl: 'https://cdn.test/a.jpg', imageAlt: 'aperçu' }
+      { type: 'image', imageUrl: 'https://api.dipahnt.fr/uploads/public/covers/promo.jpg', imageAlt: 'aperçu' }
     ]
   });
   assert.equal(parsed.promoBlocks.length, 2);
@@ -376,4 +376,9 @@ test('the admin schema accepts promo blocks and rejects unknown block types', ()
     price: 20,
     promoBlocks: [{ type: 'video' }]
   }));
+  assert.equal(boxCreateSchema.safeParse({
+    title: 'Coffret test',
+    price: 20,
+    promoBlocks: [{ type: 'image', imageUrl: 'https://evil.example/a.jpg', imageAlt: 'aperçu' }]
+  }).success, false);
 });

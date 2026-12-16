@@ -9,9 +9,11 @@
 # aucun paiement embarqué (payment=() et pas de frame-src externe).
 #
 # CSP appliquée depuis le 16 décembre 2026. Les violations sont collectées par
-# POST /api/v1/csp-report (backend/routes/cspReports.js). `img-src https:` est
-# nécessaire pour prévisualiser les couvertures externes saisies dans l'admin ;
-# aucun script ni cadre tiers n'est autorisé côté administration.
+# POST /api/v1/csp-report (backend/routes/cspReports.js). Les images sont
+# validées côté serveur contre les origines média autorisées : `img-src` liste
+# l'API sans wildcard `https:`. Ajoutez ici l'origine d'un CDN éventuel
+# (`PUBLIC_MEDIA_BASE_URL` ou `MEDIA_ALLOWED_ORIGINS`). Aucun script ni cadre
+# tiers n'est autorisé côté administration.
 
 /*
   Strict-Transport-Security: max-age=31536000; includeSubDomains
@@ -20,7 +22,7 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), payment=(), interest-cohort=()
   Cross-Origin-Opener-Policy: same-origin
   X-Frame-Options: DENY
-  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://api.dipahnt.fr https:; font-src 'self'; connect-src 'self' https://api.dipahnt.fr; media-src 'self' blob: https://api.dipahnt.fr; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests; report-uri https://api.dipahnt.fr/api/v1/csp-report
+  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://api.dipahnt.fr; font-src 'self'; connect-src 'self' https://api.dipahnt.fr; media-src 'self' blob: https://api.dipahnt.fr; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests; report-uri https://api.dipahnt.fr/api/v1/csp-report
 
 # index.admin.html ne doit jamais être mis en cache : un déploiement doit être
 # visible immédiatement. Les assets portent un hash dans leur nom et sont immuables.

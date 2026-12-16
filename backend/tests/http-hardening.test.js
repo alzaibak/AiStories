@@ -146,11 +146,10 @@ test('la CSP publique autorise les ressources légitimes sans ouvrir les scripts
   for (const source of ['https://api.dipahnt.fr', 'https://api.stripe.com', 'https://checkout.stripe.com']) {
     assert.ok(directive(policy, 'connect-src').includes(source), `connect-src doit autoriser ${source}`);
   }
-  for (const source of ['https://api.dipahnt.fr', 'https:']) {
-    assert.ok(directive(policy, 'img-src').includes(source), `img-src doit autoriser ${source}`);
-  }
-  for (const source of ['https://api.dipahnt.fr', 'https:']) {
-    assert.ok(directive(policy, 'media-src').includes(source), `media-src doit autoriser ${source}`);
+  for (const name of ['img-src', 'media-src']) {
+    const sources = directive(policy, name);
+    assert.ok(sources.includes('https://api.dipahnt.fr'), `${name} doit autoriser l’origine API`);
+    assert.equal(sources.includes('https:'), false, `${name} ne doit pas autoriser tout HTTPS`);
   }
   assert.deepEqual(directive(policy, 'script-src-attr'), ["'none'"]);
   assert.deepEqual(directive(policy, 'object-src'), ["'none'"]);
@@ -159,8 +158,12 @@ test('la CSP publique autorise les ressources légitimes sans ouvrir les scripts
 test('la CSP admin autorise les images externes sans scripts ni cadres tiers', () => {
   const policy = cspFromHeaders('_headers.admin');
   assert.deepEqual(directive(policy, 'script-src'), ["'self'"]);
-  assert.ok(directive(policy, 'img-src').includes('https:'), 'img-src doit autoriser les couvertures externes');
-  assert.ok(directive(policy, 'media-src').includes('https://api.dipahnt.fr'));
+  const imageSources = directive(policy, 'img-src');
+  assert.ok(imageSources.includes('https://api.dipahnt.fr'), 'img-src doit autoriser l’origine API');
+  assert.equal(imageSources.includes('https:'), false, 'img-src ne doit pas autoriser tout HTTPS');
+  const mediaSources = directive(policy, 'media-src');
+  assert.ok(mediaSources.includes('https://api.dipahnt.fr'));
+  assert.equal(mediaSources.includes('https:'), false, 'media-src ne doit pas autoriser tout HTTPS');
   assert.equal(policy.includes('stripe.com'), false, 'l’admin ne charge pas Stripe');
   assert.deepEqual(directive(policy, 'script-src-attr'), ["'none'"]);
 });
