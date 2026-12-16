@@ -20,7 +20,7 @@ const {
 } = require('../utils/badges/criteria');
 const { recordAudit } = require('../utils/audit');
 const { buildCertificatePdf } = require('../utils/certificatePdf');
-const { isAllowedImageUrl } = require('../utils/mediaOrigins');
+const { isAllowedBadgeImageUrl } = require('../utils/mediaOrigins');
 
 const readers = [authenticate, allowRoles('READER')];
 const admins = [authenticate, allowRoles('ADMIN', 'SUPER_ADMIN')];
@@ -101,8 +101,8 @@ function badgePayload(body, { partial = false, current = null } = {}) {
   const iconType = body.iconType === 'upload' ? 'upload' : 'library';
   const imageUrl = cleanText(body.imageUrl, 400000) || null;
   if (iconType === 'upload' && !imageUrl) throw badRequest('Une image est requise pour un badge téléversé.', { imageUrl: true });
-  if (imageUrl && !isAllowedImageUrl(imageUrl, { allowData: true })) {
-    throw badRequest('L’URL de l’image est invalide.', { imageUrl: true });
+  if (imageUrl && !isAllowedBadgeImageUrl(imageUrl, { allowData: true })) {
+    throw badRequest('L’image du badge doit être une image PNG, JPEG ou WebP.', { imageUrl: true });
   }
   const tier = TIERS.includes(body.tier) ? body.tier : 'bronze';
   const category = CATEGORIES.includes(body.category) ? body.category : 'reading';

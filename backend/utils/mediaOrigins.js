@@ -75,10 +75,34 @@ function isAllowedImageUrl(value, options) {
   return isAllowedMediaUrl(value, options);
 }
 
+const RASTER_DATA_IMAGE_PATTERN = /^data:image\/(?:png|jpeg|webp);base64,/i;
+
+/**
+ * Images raster uniquement (PNG, JPEG, WebP) : les badges n'acceptent ni SVG
+ * ni autre format de données. Les chemins ou URLs qui pointent explicitement
+ * vers un fichier .svg sont aussi refusés.
+ */
+function isAllowedBadgeImageUrl(value, { allowData = false } = {}) {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (/^data:/i.test(trimmed)) return Boolean(allowData && RASTER_DATA_IMAGE_PATTERN.test(trimmed));
+  if (!isAllowedImageUrl(trimmed)) return false;
+  let pathname;
+  try {
+    pathname = new URL(trimmed, 'https://local.invalid').pathname;
+    pathname = decodeURIComponent(pathname);
+  } catch {
+    return false;
+  }
+  return !/\.svg$/i.test(pathname);
+}
+
 module.exports = {
   DEFAULT_MEDIA_ORIGINS,
   allowedMediaOrigins,
   isAllowedMediaUrl,
   isAllowedImageUrl,
+  isAllowedBadgeImageUrl,
   isSameOriginMediaPath
 };

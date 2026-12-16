@@ -504,8 +504,8 @@ export function AdminBadgesPage() {
 
   function onPickImage(file: File | null) {
     if (!file) return;
-    if (!['image/png', 'image/svg+xml', 'image/webp', 'image/jpeg'].includes(file.type)) {
-      setFormErrors((current) => ({ ...current, imageUrl: t('الصيغ المقبولة: PNG أو SVG أو WebP.') }));
+    if (!['image/png', 'image/webp', 'image/jpeg'].includes(file.type)) {
+      setFormErrors((current) => ({ ...current, imageUrl: t('الصيغ المقبولة: PNG أو WebP أو JPEG.') }));
       return;
     }
     if (file.size > 200 * 1024) {
@@ -828,8 +828,8 @@ export function AdminBadgesPage() {
                       <div className="mt-3 space-y-2">
                         <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 p-4 text-sm font-semibold text-slate-600 hover:border-emerald-500 dark:border-white/15 dark:text-slate-300">
                           <ImageIcon size={16} />
-                          {t('اختر PNG أو SVG (512×512، حتى 200 كيلوبايت)')}
-                          <input type="file" accept="image/png,image/svg+xml,image/webp,image/jpeg" className="sr-only" onChange={(event) => onPickImage(event.target.files?.[0] || null)} />
+                          {t('اختر PNG أو WebP أو JPEG (512×512، حتى 200 كيلوبايت)')}
+                          <input type="file" accept="image/png,image/webp,image/jpeg" className="sr-only" onChange={(event) => onPickImage(event.target.files?.[0] || null)} />
                         </label>
                         <input dir="ltr" value={draft.imageUrl.startsWith('data:') ? '' : draft.imageUrl} onChange={(event) => updateDraft({ imageUrl: event.target.value })} placeholder="https://…" className={inputClass} />
                         {formErrors.imageUrl && <span className="text-xs font-semibold text-red-600">{formErrors.imageUrl}</span>}

@@ -63,7 +63,7 @@ const removeAdminOnlySources: Plugin = {
 
 export default defineConfig(() => ({
   server: {
-    host: "::",
+    host: "127.0.0.1",
     port: 8080,
     proxy: {
       "/api": {
@@ -75,9 +75,7 @@ export default defineConfig(() => ({
         changeOrigin: true,
       },
     },
-    allowedHosts: [
-      'combatable-lilith-unobjectivized.ngrok-free.dev'
-    ],
+    allowedHosts: ['localhost', '127.0.0.1'],
     hmr: {
       overlay: false,
     },
