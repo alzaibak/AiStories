@@ -107,6 +107,7 @@ const PUBLIC_AUTH_PATHS = [
 ];
 
 let csrfToken: string | null = null;
+let csrfRefreshPromise: Promise<void> | null = null;
 
 function clearLegacyAuthTokens() {
   try {
@@ -146,6 +147,32 @@ function rememberCsrfToken(body: unknown) {
   if (body && typeof body === 'object' && typeof (body as { csrfToken?: unknown }).csrfToken === 'string') {
     csrfToken = (body as { csrfToken: string }).csrfToken;
   }
+}
+
+function isCsrfFailure(status: number, body: Record<string, unknown>) {
+  return status === 403 && body.code === 'CSRF_INVALID';
+}
+
+/**
+ * Récupère le jeton CSRF courant quand un autre onglet a reconnecté la session
+ * et fait tourner le cookie. Les appels concurrents partagent la même requête.
+ */
+function refreshCsrfToken(): Promise<void> {
+  if (!csrfRefreshPromise) {
+    csrfRefreshPromise = request<{ csrfToken?: string }>('/auth/me')
+      .then((body) => {
+        if (body && typeof body === 'object' && typeof body.csrfToken === 'string') {
+          rememberCsrfToken(body);
+        } else {
+          // Repli sur le cookie lisible si la réponse ne le rappelle pas.
+          csrfToken = null;
+        }
+      })
+      .finally(() => {
+        csrfRefreshPromise = null;
+      });
+  }
+  return csrfRefreshPromise;
 }
 
 function applyCsrfHeader(headers: Headers, method: string) {
@@ -236,7 +263,7 @@ function apiErrorFromResponse(status: number, body: Record<string, unknown>, con
   );
 }
 
-export async function request<T>(path: string, init: RequestInit = {}, bearerToken?: string): Promise<T> {
+export async function request<T>(path: string, init: RequestInit = {}, bearerToken?: string, retriedCsrf = false): Promise<T> {
   clearLegacyAuthTokens();
   const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
   const headers = new Headers(init.headers);
@@ -276,6 +303,16 @@ export async function request<T>(path: string, init: RequestInit = {}, bearerTok
     if (response.status === 204) return undefined as T;
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
+      if (
+        !retriedCsrf &&
+        !bearerToken &&
+        !SAFE_METHODS.has(method) &&
+        !isPublicAuthPath(path) &&
+        isCsrfFailure(response.status, body)
+      ) {
+        await refreshCsrfToken();
+        return request(path, init, bearerToken, true);
+      }
       throw apiErrorFromResponse(response.status, body, {
         path,
         language,
@@ -325,33 +362,40 @@ function uploadWithProgress<T>(path: string, body: FormData, onProgress: (percen
   clearLegacyAuthTokens();
   const language = window.location.pathname.match(/^\/(ar|en|fr)(?:\/|$)/)?.[1] || 'ar';
   return new Promise<T>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', apiUrl(path));
-    xhr.withCredentials = true;
-    const csrf = currentCsrfToken();
-    if (csrf) xhr.setRequestHeader(CSRF_HEADER, csrf);
-    xhr.setRequestHeader('Accept-Language', language);
-    xhr.timeout = UPLOAD_TIMEOUT_MS;
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable && event.total > 0) onProgress(event.loaded / event.total);
+    const send = (retriedCsrf: boolean) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', apiUrl(path));
+      xhr.withCredentials = true;
+      const csrf = currentCsrfToken();
+      if (csrf) xhr.setRequestHeader(CSRF_HEADER, csrf);
+      xhr.setRequestHeader('Accept-Language', language);
+      xhr.timeout = UPLOAD_TIMEOUT_MS;
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) onProgress(event.loaded / event.total);
+      };
+      xhr.onload = () => {
+        let parsed: Record<string, unknown> = {};
+        try {
+          parsed = xhr.responseText ? JSON.parse(xhr.responseText) : {};
+        } catch {
+          parsed = {};
+        }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          onProgress(1);
+          resolve(parsed as T);
+          return;
+        }
+        if (!retriedCsrf && isCsrfFailure(xhr.status, parsed)) {
+          void refreshCsrfToken().then(() => send(true), reject);
+          return;
+        }
+        reject(apiErrorFromResponse(xhr.status, parsed, { path, language }));
+      };
+      xhr.onerror = () => reject(new Error('Le téléversement a échoué. Vérifiez votre connexion et réessayez.'));
+      xhr.ontimeout = () => reject(new Error('Le téléversement prend plus de temps que prévu. Vérifiez votre connexion et réessayez.'));
+      xhr.send(body);
     };
-    xhr.onload = () => {
-      let parsed: Record<string, unknown> = {};
-      try {
-        parsed = xhr.responseText ? JSON.parse(xhr.responseText) : {};
-      } catch {
-        parsed = {};
-      }
-      if (xhr.status >= 200 && xhr.status < 300) {
-        onProgress(1);
-        resolve(parsed as T);
-        return;
-      }
-      reject(apiErrorFromResponse(xhr.status, parsed, { path, language }));
-    };
-    xhr.onerror = () => reject(new Error('Le téléversement a échoué. Vérifiez votre connexion et réessayez.'));
-    xhr.ontimeout = () => reject(new Error('Le téléversement prend plus de temps que prévu. Vérifiez votre connexion et réessayez.'));
-    xhr.send(body);
+    send(false);
   });
 }
 

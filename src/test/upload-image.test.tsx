@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api, ApiError } from '@/lib/api';
+import { api, ApiError, clearAuthState } from '@/lib/api';
 import { UploadProgress } from '@/components/content/UploadProgress';
 
 const { compressMock } = vi.hoisted(() => ({ compressMock: vi.fn() }));
@@ -97,6 +97,7 @@ beforeEach(() => {
   FakeXhr.instances = [];
   globalThis.XMLHttpRequest = FakeXhr as unknown as typeof XMLHttpRequest;
   localStorage.clear();
+  clearAuthState();
   document.cookie = 'stories_csrf=csrf-upload; path=/';
   compressMock.mockReset();
 });
@@ -104,6 +105,8 @@ beforeEach(() => {
 afterEach(() => {
   globalThis.XMLHttpRequest = originalXhr;
   localStorage.clear();
+  clearAuthState();
+  vi.unstubAllGlobals();
 });
 
 describe('api.uploadImage', () => {
@@ -344,5 +347,54 @@ describe('api.uploadImage', () => {
     await pending;
 
     expect(values.map((value) => Math.round(value * 100))).toEqual([65, 100]);
+  });
+
+  it('rafraîchit le jeton CSRF et rejoue le téléversement une seule fois', async () => {
+    window.history.replaceState({}, '', '/fr/account');
+    document.cookie = 'stories_csrf=csrf-nouveau; path=/';
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(
+        JSON.stringify({ user: { id: 7 }, csrfToken: 'csrf-ancien' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      ))
+      .mockResolvedValueOnce(new Response(
+        JSON.stringify({ user: { id: 7 }, csrfToken: 'csrf-nouveau' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      ));
+    vi.stubGlobal('fetch', fetchMock);
+    const saveError = vi.fn();
+    window.addEventListener('save:error', saveError);
+
+    const file = new File(['x'], 'photo.png', { type: 'image/png' });
+    compressMock.mockResolvedValue(file);
+    await api.get('/auth/me');
+
+    const pending = api.uploadImage<{ url: string }>(
+      '/admin/content/images',
+      file,
+      { role: 'cover' },
+      () => {}
+    );
+    await flush();
+    expect(FakeXhr.instances).toHaveLength(1);
+    expect(FakeXhr.instances[0].headers['X-CSRF-Token']).toBe('csrf-ancien');
+
+    FakeXhr.instances[0].finish(403, {
+      message: 'Jeton CSRF manquant ou invalide.',
+      code: 'CSRF_INVALID'
+    });
+    await flush();
+    await flush();
+
+    expect(FakeXhr.instances).toHaveLength(2);
+    expect(FakeXhr.instances[1].headers['X-CSRF-Token']).toBe('csrf-nouveau');
+    FakeXhr.instances[1].finish(201, { url: '/uploads/public/photo.webp' });
+    await expect(pending).resolves.toEqual({ url: '/uploads/public/photo.webp' });
+
+    window.removeEventListener('save:error', saveError);
+    expect(saveError).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[1][0])).toContain('/auth/me');
+    window.history.replaceState({}, '', '/');
   });
 });

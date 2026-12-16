@@ -8,6 +8,13 @@ function clearCookies() {
   }
 }
 
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' }
+  });
+}
+
 describe('erreurs API', () => {
   afterEach(() => {
     clearAuthState();
@@ -138,6 +145,54 @@ describe('erreurs API', () => {
 
     await api.get('/cart');
     expect(new Headers(fetchMock.mock.calls[0][1].headers).has('X-CSRF-Token')).toBe(false);
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('rafraîchit le jeton CSRF via /auth/me et rejoue une fois la requête après rotation dans un autre onglet', async () => {
+    window.history.replaceState({}, '', '/fr/account');
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ user: { id: 7 }, csrfToken: 'csrf-ancien' }))
+      .mockResolvedValueOnce(jsonResponse({ message: 'Jeton CSRF manquant ou invalide.', code: 'CSRF_INVALID' }, 403))
+      .mockResolvedValueOnce(jsonResponse({ user: { id: 7 }, csrfToken: 'csrf-nouveau' }))
+      .mockResolvedValueOnce(jsonResponse({ ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    const saveError = vi.fn();
+    window.addEventListener('save:error', saveError);
+
+    await api.get('/auth/me');
+    const result = await api.post('/cart/items', { bookId: 1 });
+
+    window.removeEventListener('save:error', saveError);
+    expect(result).toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(String(fetchMock.mock.calls[1][0])).toContain('/cart/items');
+    expect(new Headers(fetchMock.mock.calls[1][1].headers).get('X-CSRF-Token')).toBe('csrf-ancien');
+    expect(String(fetchMock.mock.calls[2][0])).toContain('/auth/me');
+    const replayInit = fetchMock.mock.calls[3][1];
+    expect(replayInit.method).toBe('POST');
+    expect(new Headers(replayInit.headers).get('X-CSRF-Token')).toBe('csrf-nouveau');
+    expect(replayInit.body).toBe(JSON.stringify({ bookId: 1 }));
+    expect(saveError).not.toHaveBeenCalled();
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('ne rejoue la requête qu’une seule fois si le jeton CSRF reste refusé', async () => {
+    window.history.replaceState({}, '', '/fr/account');
+    const csrfFailure = { message: 'Jeton CSRF manquant ou invalide.', code: 'CSRF_INVALID' };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ user: { id: 7 }, csrfToken: 'csrf-ancien' }))
+      .mockResolvedValueOnce(jsonResponse(csrfFailure, 403))
+      .mockResolvedValueOnce(jsonResponse({ user: { id: 7 }, csrfToken: 'csrf-nouveau' }))
+      .mockResolvedValueOnce(jsonResponse(csrfFailure, 403));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await api.get('/auth/me');
+    await expect(api.post('/cart/items', { bookId: 1 })).rejects.toMatchObject({
+      code: 'CSRF_INVALID',
+      status: 403
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(4);
     window.history.replaceState({}, '', '/');
   });
 });
