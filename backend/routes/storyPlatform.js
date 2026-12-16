@@ -273,6 +273,18 @@ function isAdministrator(user) {
   return ['ADMIN', 'SUPER_ADMIN'].includes(user?.role);
 }
 
+// À la création d'une vidéo, un éditeur ne choisit jamais le statut : la
+// création reste un brouillon et la publication passe par la revue.
+function rejectEditorVideoStatusOnCreate(req, res, next) {
+  if (!isAdministrator(req.user) && req.body?.status !== undefined) {
+    return res.status(403).json({
+      message: 'La publication et le changement de statut des vidéos sont réservés aux administrateurs. Utilisez la soumission en révision.',
+      code: 'STATUS_ACTION_REQUIRED'
+    });
+  }
+  next();
+}
+
 function httpError(message, status, code) {
   const error = new Error(message);
   error.status = status;
@@ -3617,7 +3629,7 @@ router.delete('/admin/content/parts/:id', ...contentEditors, async (req, res, ne
   }
 });
 
-router.post('/admin/content/stories/:id/videos', ...contentEditors, validateBody(schemas.videoSchema), async (req, res, next) => {
+router.post('/admin/content/stories/:id/videos', ...contentEditors, rejectEditorVideoStatusOnCreate, validateBody(schemas.videoSchema), async (req, res, next) => {
   try {
     const storyId = parseId(req.params.id, 'Histoire');
     if (!await Story.findByPk(storyId)) return res.status(404).json({ message: 'Histoire introuvable.' });
@@ -4154,6 +4166,33 @@ function changedAdminOnlyBookFields(book, body) {
   );
 }
 
+// `bookFiles` n'est pas dans le schéma (Zod le retirerait) : on le contrôle
+// avant validation pour refuser explicitement une tentative d'écriture.
+function rejectEditorBookFiles(req, res, next) {
+  if (!isAdministrator(req.user) && req.body?.bookFiles !== undefined) {
+    return res.status(403).json({
+      message: 'La modification des fichiers PDF est réservée aux administrateurs.',
+      code: 'ADMIN_ROLE_REQUIRED',
+      fields: ['bookFiles']
+    });
+  }
+  next();
+}
+
+function rejectEditorBookCreate(req, res, next) {
+  if (isAdministrator(req.user)) return next();
+  const restricted = [...BOOK_ADMIN_ONLY_FIELDS, 'bookFiles']
+    .filter((field) => req.body?.[field] !== undefined);
+  if (restricted.length) {
+    return res.status(403).json({
+      message: 'La création d’un livre avec un prix, un format de vente ou un fichier PDF est réservée aux administrateurs.',
+      code: 'ADMIN_ROLE_REQUIRED',
+      fields: restricted
+    });
+  }
+  next();
+}
+
 /** A printed destination without a fee would ship for free: refuse to save it. */
 function assertShippingFeesComplete(fields) {
   const missing = shippingCountriesWithoutFee(fields);
@@ -4175,7 +4214,7 @@ router.get('/admin/content/books', ...contentEditors, async (req, res, next) => 
   }
 });
 
-router.post('/admin/content/books', ...contentEditors, validateBody(schemas.bookSchema), async (req, res, next) => {
+router.post('/admin/content/books', ...contentEditors, rejectEditorBookCreate, validateBody(schemas.bookSchema), async (req, res, next) => {
   try {
     const slug = await availableSlug(
       (candidate) => assertUniqueSlug(Book, candidate),
@@ -4192,7 +4231,7 @@ router.post('/admin/content/books', ...contentEditors, validateBody(schemas.book
   }
 });
 
-router.patch('/admin/content/books/:id', ...contentEditors, validateBody(schemas.bookSchema.partial()), async (req, res, next) => {
+router.patch('/admin/content/books/:id', ...contentEditors, rejectEditorBookFiles, validateBody(schemas.bookSchema.partial()), async (req, res, next) => {
   try {
     const book = await Book.findByPk(parseId(req.params.id, 'Livre'));
     if (!book) return res.status(404).json({ message: 'Livre introuvable.' });

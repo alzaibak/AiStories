@@ -5,8 +5,9 @@ const fetch = require('./support/localFetch');
  *
  * Un EDITOR peut corriger le contenu éditorial, mais ne peut pas :
  * - modifier le prix ou le fichier PDF d'un livre ;
+ * - créer un livre avec un prix, un fichier PDF ou bookFiles ;
  * - remplacer le PDF d'un livre par un dépôt média ;
- * - publier une vidéo ou changer son statut via PATCH ;
+ * - publier une vidéo, changer son statut via PATCH ou créer une vidéo publiée ;
  * - créer un média qui pointe vers un fichier privé existant.
  *
  * Chaque test vérifie la réponse HTTP ET l'état réellement écrit en base.
@@ -57,7 +58,10 @@ let story;
 let video;
 let pendingBookMedia;
 let editorToken;
+let adminToken;
 let previousShippingFee;
+const createdBookIds = [];
+const createdVideoIds = [];
 
 async function jsonFetch(pathname, { token, method = 'GET', body } = {}) {
   const response = await fetch(`${baseUrl}${pathname}`, {
@@ -118,6 +122,7 @@ test.before(async () => {
     emailVerifiedAt: new Date()
   });
   editorToken = createSessionToken(editor);
+  adminToken = createSessionToken(admin);
 
   book = await Book.create({
     title: `Livre garde ${suffix}`,
@@ -186,6 +191,8 @@ test.before(async () => {
 });
 
 test.after(async () => {
+  for (const id of createdVideoIds) await StoryVideo.destroy({ where: { id } }).catch(() => {});
+  for (const id of createdBookIds) await Book.destroy({ where: { id } }).catch(() => {});
   if (pendingBookMedia) await MediaAsset.destroy({ where: { id: pendingBookMedia.id } }).catch(() => {});
   if (video) await StoryVideo.destroy({ where: { id: video.id } }).catch(() => {});
   if (story) await Story.destroy({ where: { id: story.id } }).catch(() => {});
@@ -334,6 +341,118 @@ test('un EDITOR ne peut pas créer un média pointant vers un fichier privé', a
     0,
     'la clé privée ne doit pas être référencée'
   );
+});
+
+test('un EDITOR ne peut pas créer un livre avec un prix, un fichier PDF ou bookFiles', async () => {
+  const slug = `livre-editor-${suffix}`;
+  const response = await jsonFetch('/admin/content/books', {
+    token: editorToken,
+    method: 'POST',
+    body: {
+      title: 'Livre interdit',
+      slug,
+      translations: { ar: { title: 'كتاب ممنوع' } },
+      availabilityMode: 'digital_only',
+      format: 'ebook',
+      price: 1,
+      digitalPrice: 0,
+      currency: 'EUR',
+      fileStorageKey: attackerPdfKey,
+      previewFileKey: attackerPdfKey,
+      bookFiles: { ar: { key: attackerPdfKey, name: 'attacker.pdf' } }
+    }
+  });
+  assert.equal(response.status, 403);
+  assert.equal(response.payload.code, 'ADMIN_ROLE_REQUIRED');
+  for (const field of [
+    'price',
+    'digitalPrice',
+    'fileStorageKey',
+    'previewFileKey',
+    'availabilityMode',
+    'format',
+    'bookFiles'
+  ]) {
+    assert.ok(response.payload.fields.includes(field), `fields doit citer ${field}`);
+  }
+  assert.equal(await Book.count({ where: { slug } }), 0, 'aucun livre ne doit être créé');
+});
+
+test('un EDITOR ne peut pas définir bookFiles sur un livre', async () => {
+  const response = await jsonFetch(`/admin/content/books/${book.id}`, {
+    token: editorToken,
+    method: 'PATCH',
+    body: { bookFiles: { ar: { key: attackerPdfKey, name: 'attacker.pdf' } } }
+  });
+  assert.equal(response.status, 403);
+  assert.equal(response.payload.code, 'ADMIN_ROLE_REQUIRED');
+  assert.deepEqual(response.payload.fields, ['bookFiles']);
+  const stored = await Book.findByPk(book.id);
+  assert.equal(stored.bookFiles.ar.key, originalPdfKey);
+});
+
+test('un EDITOR ne peut pas créer une vidéo publiée', async () => {
+  const before = await StoryVideo.count({ where: { storyId: story.id } });
+  const response = await jsonFetch(`/admin/content/stories/${story.id}/videos`, {
+    token: editorToken,
+    method: 'POST',
+    body: {
+      episodeNumber: 2,
+      videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      title: 'Vidéo publiée interdite',
+      translations: { ar: { title: 'فيديو' } },
+      depictionPolicyConfirmed: true,
+      status: 'published'
+    }
+  });
+  assert.equal(response.status, 403);
+  assert.equal(response.payload.code, 'STATUS_ACTION_REQUIRED');
+  assert.equal(await StoryVideo.count({ where: { storyId: story.id } }), before);
+  assert.equal(await StoryVideo.count({ where: { storyId: story.id, episodeNumber: 2 } }), 0);
+});
+
+test('un EDITOR peut toujours créer une vidéo en brouillon', async () => {
+  const response = await jsonFetch(`/admin/content/stories/${story.id}/videos`, {
+    token: editorToken,
+    method: 'POST',
+    body: {
+      episodeNumber: 3,
+      videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      title: 'Vidéo brouillon',
+      translations: { ar: { title: 'فيديو' } },
+      depictionPolicyConfirmed: true
+    }
+  });
+  assert.equal(response.status, 201, JSON.stringify(response.payload));
+  createdVideoIds.push(response.payload.id);
+  assert.equal(response.payload.status, 'draft');
+  const stored = await StoryVideo.findByPk(response.payload.id);
+  assert.equal(stored.status, 'draft');
+});
+
+test('un ADMIN peut toujours créer un livre avec un prix et un fichier', async () => {
+  const slug = `livre-admin-${suffix}`;
+  const fileKey = `local/private-story-media/admin-${suffix}.pdf`;
+  const response = await jsonFetch('/admin/content/books', {
+    token: adminToken,
+    method: 'POST',
+    body: {
+      title: `Livre admin ${suffix}`,
+      slug,
+      translations: { ar: { title: `كتاب ${suffix}` } },
+      availabilityMode: 'digital_only',
+      format: 'ebook',
+      price: 12.5,
+      digitalPrice: 9.9,
+      currency: 'EUR',
+      fileStorageKey: fileKey
+    }
+  });
+  assert.equal(response.status, 201, JSON.stringify(response.payload));
+  createdBookIds.push(response.payload.id);
+  const stored = await Book.findByPk(response.payload.id);
+  assert.equal(Number(stored.price), 12.5);
+  assert.equal(stored.fileStorageKey, fileKey);
 });
 
 test('un EDITOR peut toujours modifier un champ éditorial du livre', async () => {
