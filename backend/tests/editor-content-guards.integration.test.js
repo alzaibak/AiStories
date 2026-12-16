@@ -455,6 +455,94 @@ test('un ADMIN peut toujours créer un livre avec un prix et un fichier', async 
   assert.equal(stored.fileStorageKey, fileKey);
 });
 
+test('un ADMIN peut modifier le prix et le fichier PDF d’un livre', async () => {
+  const slug = `livre-admin-edit-${suffix}`;
+  const created = await jsonFetch('/admin/content/books', {
+    token: adminToken,
+    method: 'POST',
+    body: {
+      title: `Livre admin à modifier ${suffix}`,
+      slug,
+      translations: { ar: { title: `كتاب ${suffix}` } },
+      availabilityMode: 'digital_only',
+      format: 'ebook',
+      price: 10,
+      digitalPrice: 5,
+      currency: 'EUR',
+      fileStorageKey: `local/private-story-media/admin-old-${suffix}.pdf`
+    }
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.payload));
+  createdBookIds.push(created.payload.id);
+
+  const newPdfKey = `local/private-story-media/admin-new-${suffix}.pdf`;
+  const newPreviewKey = `local/private-story-media/admin-preview-${suffix}.pdf`;
+  const response = await jsonFetch(`/admin/content/books/${created.payload.id}`, {
+    token: adminToken,
+    method: 'PATCH',
+    body: {
+      price: 34.5,
+      digitalPrice: 19.9,
+      fileStorageKey: newPdfKey,
+      previewFileKey: newPreviewKey
+    }
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.payload));
+  const stored = await Book.findByPk(created.payload.id);
+  assert.equal(Number(stored.price), 34.5);
+  assert.equal(Number(stored.digitalPrice), 19.9);
+  assert.equal(stored.fileStorageKey, newPdfKey);
+  assert.equal(stored.previewFileKey, newPreviewKey);
+});
+
+test('un ADMIN peut publier une vidéo', async () => {
+  const created = await jsonFetch(`/admin/content/stories/${story.id}/videos`, {
+    token: adminToken,
+    method: 'POST',
+    body: {
+      episodeNumber: 4,
+      videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      title: 'Vidéo à publier par admin',
+      translations: { ar: { title: 'فيديو' } },
+      depictionPolicyConfirmed: true
+    }
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.payload));
+  createdVideoIds.push(created.payload.id);
+  assert.equal(created.payload.status, 'draft');
+
+  const response = await jsonFetch(`/admin/content/videos/${created.payload.id}/review`, {
+    token: adminToken,
+    method: 'POST',
+    body: { decision: 'approved', comments: '' }
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.payload));
+  const stored = await StoryVideo.findByPk(created.payload.id);
+  assert.equal(stored.status, 'published');
+  assert.equal(stored.reviewedBy, admin.id);
+});
+
+test('un ADMIN peut créer un média', async () => {
+  const storageKey = `local/private-story-media/admin-media-${suffix}.pdf`;
+  const response = await jsonFetch('/admin/content/media', {
+    token: adminToken,
+    method: 'POST',
+    body: {
+      mediaType: 'ebook',
+      fileName: `admin-media-${suffix}.pdf`,
+      storageKey,
+      mimeType: 'application/pdf',
+      depictionPolicyConfirmed: true
+    }
+  });
+  assert.equal(response.status, 201, JSON.stringify(response.payload));
+  assert.equal(response.payload.storageKey, storageKey);
+  assert.equal(response.payload.uploadedBy, admin.id);
+  const stored = await MediaAsset.findByPk(response.payload.id);
+  assert.ok(stored, 'le média doit être enregistré');
+  assert.equal(stored.storageKey, storageKey);
+});
+
 test('un EDITOR peut toujours modifier un champ éditorial du livre', async () => {
   const description = 'Description corrigée par un éditeur.';
   const response = await jsonFetch(`/admin/content/books/${book.id}`, {
