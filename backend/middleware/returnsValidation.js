@@ -3,11 +3,25 @@ const { isSameOriginMediaPath } = require('../utils/mediaOrigins');
 
 const language = z.enum(['ar', 'en', 'fr']);
 
+function isAllowedInternalMediaPath(value) {
+  if (!isSameOriginMediaPath(value)) return false;
+  const rawPath = value.split(/[?#]/, 1)[0];
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(rawPath);
+  } catch {
+    return false;
+  }
+  if (!/^\/(?:uploads|media-assets)\//.test(decodedPath)) return false;
+  if (/[\\\x00-\x1f\x7f]/.test(decodedPath)) return false;
+  return !decodedPath.split('/').includes('..');
+}
+
 function isAllowedReturnPhoto(value) {
   if (typeof value !== 'string') return false;
   const trimmed = value.trim();
   if (!trimmed) return false;
-  if (isSameOriginMediaPath(trimmed)) return true;
+  if (isAllowedInternalMediaPath(trimmed)) return true;
   let url;
   try {
     url = new URL(trimmed);
