@@ -3,7 +3,7 @@ const jwt = require('jsonwebtoken');
 const crypto = require('node:crypto');
 const { User, EmailAuthChallenge, Subscription, Plan, AdminPasswordReset } = require('../models');
 const { hashPassword, hashPrivilegedPassword, verifyPassword } = require('../utils/security');
-const { authenticate, allowRoles, requireCsrfForCookieAuth } = require('../middleware/authorization');
+const { authenticate, allowRoles } = require('../middleware/authorization');
 const { setSessionCookies, clearSessionCookies, getCsrfCookie } = require('../utils/sessionCookies');
 const {
   validateBody,
@@ -467,7 +467,11 @@ router.post('/auth/login', validateBody(loginSchema), async (req, res, next) => 
   }
 });
 
-router.post('/auth/logout', requireCsrfForCookieAuth, (req, res) => {
+// La déconnexion doit toujours effacer les cookies de session, même si le
+// jeton CSRF est absent ou périmé (par exemple après une connexion dans un
+// autre onglet) : sans cela, l'utilisateur resterait connecté après avoir
+// cliqué sur Déconnexion. Un logout forcé n'expose que l'utilisateur lui-même.
+router.post('/auth/logout', (req, res) => {
   clearSessionCookies(req, res);
   res.status(204).end();
 });

@@ -784,31 +784,57 @@ test('une session par cookie authentifie /auth/me et exige le jeton CSRF sur les
   assert.equal(stale.status, 401);
 });
 
-test('la déconnexion efface les cookies de session et exige le jeton CSRF', async () => {
+test('la déconnexion efface les cookies de session même sans jeton CSRF ou avec un jeton périmé', async () => {
   const env = await ready;
   const reader = await env.createReader({ email: 'logout@exemple.test' });
   const login = await env.request('POST', '/auth/login', {
     body: { email: reader.email, password: READER_PASSWORD }
   });
+  assert.equal(login.status, 200);
   const cookies = responseCookies(login);
   const cookie = cookieHeader(cookies);
   const csrf = cookieValue(findCookie(cookies, 'stories_csrf'));
 
-  const refused = await env.request('POST', '/auth/logout', { cookie, body: {} });
-  assert.equal(refused.status, 403);
-  assert.equal(refused.data.code, 'CSRF_INVALID');
+  function assertCookiesCleared(cleared) {
+    for (const name of ['stories_sid', 'stories_csrf']) {
+      const line = findCookie(cleared, name);
+      assert.ok(line, `${name} doit être effacé`);
+      assert.match(line, /^[^=]+=;/);
+      assert.match(line, /Expires=Thu, 01 Jan 1970/i);
+    }
+    const session = findCookie(cleared, 'stories_sid');
+    assert.match(session, /;\s*HttpOnly/i, 'le cookie de session effacé reste HttpOnly');
+  }
 
-  const loggedOut = await env.request('POST', '/auth/logout', {
+  // Onglet qui n'a pas le jeton CSRF courant : la déconnexion doit aboutir
+  // quand même et effacer les deux cookies.
+  const withoutCsrf = await env.request('POST', '/auth/logout', { cookie, body: {} });
+  assert.equal(withoutCsrf.status, 204, JSON.stringify(withoutCsrf.data));
+  assertCookiesCleared(responseCookies(withoutCsrf));
+
+  // Une connexion dans un autre onglet a remplacé le cookie CSRF : l'ancien
+  // jeton envoyé par cet onglet est périmé, mais la déconnexion doit effacer
+  // les cookies de la session courante.
+  const otherTabLogin = await env.request('POST', '/auth/login', {
+    body: { email: reader.email, password: READER_PASSWORD }
+  });
+  assert.equal(otherTabLogin.status, 200);
+  const otherTabCookie = cookieHeader(responseCookies(otherTabLogin));
+  const staleCsrf = await env.request('POST', '/auth/logout', {
+    cookie: otherTabCookie,
+    body: {},
+    headers: { 'X-CSRF-Token': csrf }
+  });
+  assert.equal(staleCsrf.status, 204, JSON.stringify(staleCsrf.data));
+  assertCookiesCleared(responseCookies(staleCsrf));
+
+  // Le jeton CSRF valide reste accepté et les cookies sont effacés.
+  const validCsrf = await env.request('POST', '/auth/logout', {
     cookie,
     headers: { 'X-CSRF-Token': csrf }
   });
-  assert.equal(loggedOut.status, 204);
-  const cleared = responseCookies(loggedOut);
-  for (const name of ['stories_sid', 'stories_csrf']) {
-    const line = findCookie(cleared, name);
-    assert.ok(line);
-    assert.match(line, /^[^=]+=;/);
-  }
+  assert.equal(validCsrf.status, 204, JSON.stringify(validCsrf.data));
+  assertCookiesCleared(responseCookies(validCsrf));
 });
 
 test('la connexion administrateur par code pose le cookie de session HttpOnly', async () => {
