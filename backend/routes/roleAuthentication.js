@@ -5,6 +5,7 @@ const { User, EmailAuthChallenge, Subscription, Plan, AdminPasswordReset } = req
 const { hashPassword, hashPrivilegedPassword, verifyPassword } = require('../utils/security');
 const { authenticate, allowRoles } = require('../middleware/authorization');
 const { setSessionCookies, clearSessionCookies, getCsrfCookie } = require('../utils/sessionCookies');
+const { revokeRequestSessions } = require('../utils/sessionRevocation');
 const {
   validateBody,
   readerRegistrationSchema,
@@ -52,6 +53,7 @@ function publicUser(user) {
   const result = user.toJSON();
   delete result.passwordHash;
   delete result.tokenVersion;
+  delete result.revokedSessions;
   delete result.adminLoginFailedAttempts;
   delete result.adminLockedUntil;
   delete result.loginFailedAttempts;
@@ -471,9 +473,14 @@ router.post('/auth/login', validateBody(loginSchema), async (req, res, next) => 
 // jeton CSRF est absent ou périmé (par exemple après une connexion dans un
 // autre onglet) : sans cela, l'utilisateur resterait connecté après avoir
 // cliqué sur Déconnexion. Un logout forcé n'expose que l'utilisateur lui-même.
-router.post('/auth/logout', (req, res) => {
+router.post('/auth/logout', async (req, res, next) => {
   clearSessionCookies(req, res);
-  res.status(204).end();
+  try {
+    await revokeRequestSessions(req, User);
+    res.status(204).end();
+  } catch (error) {
+    next(error);
+  }
 });
 
 router.post('/auth/password/request-code', validateBody(passwordResetRequestSchema), async (req, res, next) => {
@@ -748,7 +755,7 @@ router.get('/admin/auth/admins/pending', authenticate, allowRoles('SUPER_ADMIN')
   try {
     const admins = await User.findAll({
       where: { role: ['ADMIN', 'EDITOR', 'REVIEWER'], status: 'PENDING' },
-      attributes: { exclude: ['passwordHash'] },
+      attributes: { exclude: ['passwordHash', 'revokedSessions'] },
       order: [['createdAt', 'ASC']]
     });
     res.json(admins);
@@ -988,7 +995,7 @@ router.patch('/admin/auth/admins/:id/approval', authenticate, allowRoles('SUPER_
 router.get('/admin/users', authenticate, allowRoles('SUPER_ADMIN'), async (req, res, next) => {
   try {
     const users = await User.findAll({
-      attributes: { exclude: ['passwordHash', 'tokenVersion', 'adminLoginFailedAttempts', 'adminLockedUntil', 'loginFailedAttempts', 'loginLockedUntil'] },
+      attributes: { exclude: ['passwordHash', 'tokenVersion', 'revokedSessions', 'adminLoginFailedAttempts', 'adminLockedUntil', 'loginFailedAttempts', 'loginLockedUntil'] },
       order: [['createdAt', 'DESC']],
       limit: 500
     });

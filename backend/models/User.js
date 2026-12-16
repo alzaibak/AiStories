@@ -110,6 +110,13 @@ const User = sequelize.define('User', {
     loginLockedUntil: {
         type: DataTypes.DATE,
         allowNull: true
+    },
+    // Identifiants `jti` des sessions déconnectées, avec leur expiration.
+    // Une révocation par session garde les autres appareils connectés.
+    revokedSessions: {
+        type: DataTypes.JSON,
+        allowNull: false,
+        defaultValue: []
     }
 }, {
     tableName: 'users',

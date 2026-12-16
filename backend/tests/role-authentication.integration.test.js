@@ -837,6 +837,58 @@ test('la déconnexion efface les cookies de session même sans jeton CSRF ou ave
   assertCookiesCleared(responseCookies(validCsrf));
 });
 
+test('la déconnexion révoque le jeton copié sans déconnecter les autres appareils', async () => {
+  const env = await ready;
+  const reader = await env.createReader({ email: 'revoque@exemple.test' });
+
+  const firstLogin = await env.request('POST', '/auth/login', {
+    body: { email: reader.email, password: READER_PASSWORD }
+  });
+  const secondLogin = await env.request('POST', '/auth/login', {
+    body: { email: reader.email, password: READER_PASSWORD }
+  });
+  assert.equal(firstLogin.status, 200);
+  assert.equal(secondLogin.status, 200);
+  assert.equal(firstLogin.data.user.revokedSessions, undefined, 'la liste de révocation ne fuit pas');
+
+  const firstCookies = responseCookies(firstLogin);
+  const secondCookies = responseCookies(secondLogin);
+  const firstToken = cookieValue(findCookie(firstCookies, 'stories_sid'));
+  const secondToken = cookieValue(findCookie(secondCookies, 'stories_sid'));
+  assert.notEqual(jwt.verify(firstToken, JWT_SECRET).jti, jwt.verify(secondToken, JWT_SECRET).jti);
+
+  assert.equal((await env.request('GET', '/auth/me', { token: firstToken })).status, 200);
+  assert.equal((await env.request('GET', '/auth/me', { token: secondToken })).status, 200);
+
+  const loggedOut = await env.request('POST', '/auth/logout', {
+    cookie: cookieHeader(firstCookies)
+  });
+  assert.equal(loggedOut.status, 204);
+
+  // Le JWT copié avant la déconnexion ne fonctionne plus, ni en Bearer ni en cookie.
+  const copiedBearer = await env.request('GET', '/auth/me', { token: firstToken });
+  assert.equal(copiedBearer.status, 401);
+  const copiedCookie = await env.request('GET', '/auth/me', {
+    cookie: `stories_sid=${encodeURIComponent(firstToken)}`
+  });
+  assert.equal(copiedCookie.status, 401);
+
+  // La session de l'autre appareil reste valide.
+  const otherDevice = await env.request('GET', '/auth/me', { token: secondToken });
+  assert.equal(otherDevice.status, 200, JSON.stringify(otherDevice.data));
+  assert.equal(otherDevice.data.user.id, reader.id);
+
+  const fresh = await env.models.User.findByPk(reader.id);
+  const revokedJtis = fresh.revokedSessions.map((entry) => entry.jti);
+  assert.ok(revokedJtis.includes(jwt.verify(firstToken, JWT_SECRET).jti));
+  assert.equal(revokedJtis.includes(jwt.verify(secondToken, JWT_SECRET).jti), false);
+
+  // Une déconnexion avec le jeton Bearer révoque aussi cette session précise.
+  const logoutSecond = await env.request('POST', '/auth/logout', { token: secondToken });
+  assert.equal(logoutSecond.status, 204);
+  assert.equal((await env.request('GET', '/auth/me', { token: secondToken })).status, 401);
+});
+
 test('la connexion administrateur par code pose le cookie de session HttpOnly', async () => {
   const env = await ready;
   const admin = await env.createAdmin('SUPER_ADMIN', { email: 'cookie-admin@exemple.test' });

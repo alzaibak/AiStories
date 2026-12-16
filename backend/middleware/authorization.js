@@ -6,6 +6,7 @@ const {
   getCsrfCookie,
   sameToken
 } = require('../utils/sessionCookies');
+const { isSessionRevoked } = require('../utils/sessionRevocation');
 
 // Rôles du portail administrateur : seuls eux sont soumis aux règles admin
 // (session `aud: admin`, mot de passe à changer).
@@ -45,7 +46,8 @@ async function authenticate(req, res, next) {
     const claims = jwt.verify(credentials.token, process.env.JWT_SECRET_KEY);
     const user = await User.findByPk(claims.id);
     if (!user || user.status !== 'ACTIVE' || claims.status !== user.status || !user.emailVerifiedAt ||
-      claims.role !== user.role || (claims.tokenVersion || 0) !== (user.tokenVersion || 0)) {
+      claims.role !== user.role || (claims.tokenVersion || 0) !== (user.tokenVersion || 0) ||
+      isSessionRevoked(user, claims)) {
       return res.status(401).json({ message: 'Identifiants invalides ou compte indisponible.' });
     }
     if (credentials.source === 'cookie' && !SAFE_METHODS.has(req.method) && !hasValidCsrf(req)) {
