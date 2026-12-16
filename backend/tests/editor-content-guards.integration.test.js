@@ -1,0 +1,352 @@
+const fetch = require('./support/localFetch');
+
+/**
+ * Intégration HTTP des gardes de rôle sur le contenu.
+ *
+ * Un EDITOR peut corriger le contenu éditorial, mais ne peut pas :
+ * - modifier le prix ou le fichier PDF d'un livre ;
+ * - remplacer le PDF d'un livre par un dépôt média ;
+ * - publier une vidéo ou changer son statut via PATCH ;
+ * - créer un média qui pointe vers un fichier privé existant.
+ *
+ * Chaque test vérifie la réponse HTTP ET l'état réellement écrit en base.
+ * La base est celle préparée par `npm test` (MYSQL_DATABASE_TEST), avec des
+ * enregistrements uniques nettoyés à la fin.
+ */
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+process.env.JWT_SECRET_KEY = process.env.JWT_SECRET_KEY ||
+  'editor-content-guards-secret-0123456789abcdef0123456789';
+const storageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'editor-content-guards-'));
+process.env.STORAGE_DRIVER = 'local';
+process.env.STORAGE_LOCAL_DIRECTORY = storageRoot;
+
+const { app } = require('../index');
+const {
+  AuditLog,
+  Book,
+  Collection,
+  MediaAsset,
+  Story,
+  StoryVideo,
+  User,
+  sequelize
+} = require('../models');
+const { hashPassword } = require('../utils/security');
+const { createSessionToken } = require('../utils/sessionToken');
+
+const suffix = crypto.randomUUID().slice(0, 8);
+const originalPdfKey = `local/private-story-media/original-${suffix}.pdf`;
+const originalPreviewKey = `local/private-story-media/preview-${suffix}.pdf`;
+const attackerPdfKey = `local/private-story-media/attacker-${suffix}.pdf`;
+const privateSecretKey = `local/private-story-media/secret-${suffix}.pdf`;
+
+let server;
+let baseUrl;
+let editor;
+let admin;
+let book;
+let collection;
+let story;
+let video;
+let pendingBookMedia;
+let editorToken;
+let previousShippingFee;
+
+async function jsonFetch(pathname, { token, method = 'GET', body } = {}) {
+  const response = await fetch(`${baseUrl}${pathname}`, {
+    method,
+    headers: {
+      'accept-language': 'fr',
+      ...(body ? { 'content-type': 'application/json' } : {}),
+      ...(token ? { authorization: `Bearer ${token}` } : {})
+    },
+    ...(body ? { body: JSON.stringify(body) } : {})
+  });
+  const text = await response.text();
+  let payload = null;
+  try {
+    payload = text ? JSON.parse(text) : null;
+  } catch {
+    payload = text;
+  }
+  return { status: response.status, payload };
+}
+
+test.before(async () => {
+  previousShippingFee = process.env.BOOK_SHIPPING_FEE;
+  process.env.BOOK_SHIPPING_FEE = '5.00';
+
+  // Fichier privé réel : sans la garde, un média créé avec cette clé
+  // permettrait de le servir via /media-assets/:id/file.
+  const secretPath = path.join(storageRoot, 'private-story-media', `secret-${suffix}.pdf`);
+  fs.mkdirSync(path.dirname(secretPath), { recursive: true });
+  fs.writeFileSync(secretPath, '%PDF-1.4\ncontenu privé\n%%EOF\n');
+
+  server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve, reject) => {
+    server.once('listening', resolve);
+    server.once('error', reject);
+  });
+  baseUrl = `http://127.0.0.1:${server.address().port}/api/v1`;
+
+  const passwordHash = await hashPassword('EditorGuardTest!2026');
+  editor = await User.create({
+    firstName: 'Garde',
+    lastName: 'Éditeur',
+    email: `garde.editeur.${suffix}@qa.test`,
+    passwordHash,
+    role: 'EDITOR',
+    status: 'ACTIVE',
+    language: 'fr',
+    emailVerifiedAt: new Date()
+  });
+  admin = await User.create({
+    firstName: 'Garde',
+    lastName: 'Admin',
+    email: `garde.admin.${suffix}@qa.test`,
+    passwordHash,
+    role: 'ADMIN',
+    status: 'ACTIVE',
+    language: 'fr',
+    emailVerifiedAt: new Date()
+  });
+  editorToken = createSessionToken(editor);
+
+  book = await Book.create({
+    title: `Livre garde ${suffix}`,
+    slug: `livre-garde-${suffix}`,
+    description: 'Livre de test des gardes EDITOR.',
+    translations: {},
+    availabilityMode: 'both',
+    format: 'print',
+    price: 20,
+    digitalPrice: 8,
+    currency: 'EUR',
+    stockQuantity: 5,
+    bookFiles: { ar: { key: originalPdfKey, name: 'original.pdf' } },
+    fileStorageKey: originalPdfKey,
+    previewFileKey: originalPreviewKey,
+    status: 'draft',
+    isPublished: false
+  });
+
+  collection = await Collection.create({
+    title: `Collection garde ${suffix}`,
+    slug: `collection-garde-${suffix}`,
+    translations: {},
+    isFree: true,
+    isActive: true
+  });
+  story = await Story.create({
+    collectionId: collection.id,
+    title: `Histoire garde ${suffix}`,
+    slug: `histoire-garde-${suffix}`,
+    summary: 'Histoire de test des gardes EDITOR.',
+    translations: {},
+    type: 'history',
+    sourceBadge: 'historical_source',
+    sourceReferences: [{ label: 'test' }],
+    reviewChecklist: {},
+    status: 'draft',
+    isFree: true
+  });
+  video = await StoryVideo.create({
+    storyId: story.id,
+    episodeNumber: 1,
+    title: `Vidéo garde ${suffix}`,
+    translations: { ar: { title: 'فيديو' } },
+    videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    depictionPolicyConfirmed: true,
+    status: 'draft',
+    authorId: editor.id
+  });
+
+  // Dépôt en attente déjà créé (par exemple avant le déploiement) : la
+  // finalisation doit aussi être refusée à un EDITOR.
+  pendingBookMedia = await MediaAsset.create({
+    bookId: book.id,
+    uploadedBy: editor.id,
+    mediaType: 'ebook',
+    fileName: 'remplacement.pdf',
+    storageKey: `local/private-story-media/pending-${suffix}.pdf`,
+    mimeType: 'application/pdf',
+    depictionPolicyConfirmed: true,
+    metadata: {
+      uploadPending: true,
+      uploadKey: `local/private-story-media-uploads/pending-${suffix}.pdf`
+    }
+  });
+});
+
+test.after(async () => {
+  if (pendingBookMedia) await MediaAsset.destroy({ where: { id: pendingBookMedia.id } }).catch(() => {});
+  if (video) await StoryVideo.destroy({ where: { id: video.id } }).catch(() => {});
+  if (story) await Story.destroy({ where: { id: story.id } }).catch(() => {});
+  if (collection) await Collection.destroy({ where: { id: collection.id } }).catch(() => {});
+  if (book) await Book.destroy({ where: { id: book.id } }).catch(() => {});
+  if (editor || admin) {
+    const userIds = [editor?.id, admin?.id].filter(Boolean);
+    await AuditLog.destroy({ where: { userId: userIds } }).catch(() => {});
+    await MediaAsset.destroy({ where: { uploadedBy: userIds } }).catch(() => {});
+    await User.destroy({ where: { id: userIds } }).catch(() => {});
+  }
+  if (server) {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  }
+  fs.rmSync(storageRoot, { recursive: true, force: true });
+  if (previousShippingFee === undefined) delete process.env.BOOK_SHIPPING_FEE;
+  else process.env.BOOK_SHIPPING_FEE = previousShippingFee;
+  await sequelize.close().catch(() => {});
+});
+
+test('un EDITOR ne peut pas modifier le prix ni le prix numérique d’un livre', async () => {
+  const before = await Book.findByPk(book.id);
+
+  const price = await jsonFetch(`/admin/content/books/${book.id}`, {
+    token: editorToken,
+    method: 'PATCH',
+    body: { price: 1 }
+  });
+  assert.equal(price.status, 403);
+  assert.equal(price.payload.code, 'ADMIN_ROLE_REQUIRED');
+  assert.deepEqual(price.payload.fields, ['price']);
+
+  const digitalPrice = await jsonFetch(`/admin/content/books/${book.id}`, {
+    token: editorToken,
+    method: 'PATCH',
+    body: { digitalPrice: 0 }
+  });
+  assert.equal(digitalPrice.status, 403);
+  assert.equal(digitalPrice.payload.code, 'ADMIN_ROLE_REQUIRED');
+  assert.deepEqual(digitalPrice.payload.fields, ['digitalPrice']);
+
+  const after = await Book.findByPk(book.id);
+  assert.equal(Number(after.price), Number(before.price));
+  assert.equal(Number(after.digitalPrice), Number(before.digitalPrice));
+});
+
+test('un EDITOR ne peut pas modifier le fichier PDF d’un livre', async () => {
+  const response = await jsonFetch(`/admin/content/books/${book.id}`, {
+    token: editorToken,
+    method: 'PATCH',
+    body: { fileStorageKey: attackerPdfKey }
+  });
+  assert.equal(response.status, 403);
+  assert.equal(response.payload.code, 'ADMIN_ROLE_REQUIRED');
+  assert.deepEqual(response.payload.fields, ['fileStorageKey']);
+
+  const preview = await jsonFetch(`/admin/content/books/${book.id}`, {
+    token: editorToken,
+    method: 'PATCH',
+    body: { previewFileKey: attackerPdfKey }
+  });
+  assert.equal(preview.status, 403);
+  assert.equal(preview.payload.code, 'ADMIN_ROLE_REQUIRED');
+  assert.deepEqual(preview.payload.fields, ['previewFileKey']);
+
+  const stored = await Book.findByPk(book.id);
+  assert.equal(stored.fileStorageKey, originalPdfKey);
+  assert.equal(stored.bookFiles.ar.key, originalPdfKey);
+  assert.equal(stored.previewFileKey, originalPreviewKey);
+});
+
+test('un EDITOR ne peut pas remplacer le PDF d’un livre via un dépôt média', async () => {
+  const before = await MediaAsset.count({ where: { bookId: book.id } });
+
+  const upload = await jsonFetch('/admin/content/media/upload-url', {
+    token: editorToken,
+    method: 'POST',
+    body: {
+      bookId: book.id,
+      mediaType: 'ebook',
+      fileName: 'remplacement.pdf',
+      mimeType: 'application/pdf',
+      depictionPolicyConfirmed: true,
+      language: 'ar'
+    }
+  });
+  assert.equal(upload.status, 403);
+  assert.equal(upload.payload.code, 'ADMIN_ROLE_REQUIRED');
+  assert.equal(
+    await MediaAsset.count({ where: { bookId: book.id } }),
+    before,
+    'aucun nouveau dépôt ne doit être créé'
+  );
+
+  const complete = await jsonFetch(`/admin/content/media/${pendingBookMedia.id}/complete`, {
+    token: editorToken,
+    method: 'POST'
+  });
+  assert.equal(complete.status, 403);
+  assert.equal(complete.payload.code, 'ADMIN_ROLE_REQUIRED');
+  const stored = await MediaAsset.findByPk(pendingBookMedia.id);
+  assert.equal(stored.metadata.uploadPending, true, 'le dépôt en attente reste intact');
+  const storedBook = await Book.findByPk(book.id);
+  assert.equal(storedBook.fileStorageKey, originalPdfKey);
+});
+
+test('un EDITOR ne peut pas publier une vidéo ni changer son statut', async () => {
+  const patch = await jsonFetch(`/admin/content/videos/${video.id}`, {
+    token: editorToken,
+    method: 'PATCH',
+    body: { status: 'published' }
+  });
+  assert.equal(patch.status, 403);
+  assert.equal(patch.payload.code, 'STATUS_ACTION_REQUIRED');
+  assert.equal((await StoryVideo.findByPk(video.id)).status, 'draft');
+
+  const review = await jsonFetch(`/admin/content/videos/${video.id}/review`, {
+    token: editorToken,
+    method: 'POST',
+    body: { decision: 'approved', comments: '' }
+  });
+  assert.equal(review.status, 403);
+  assert.equal((await StoryVideo.findByPk(video.id)).status, 'draft');
+});
+
+test('un EDITOR ne peut pas créer un média pointant vers un fichier privé', async () => {
+  const before = await MediaAsset.count();
+
+  const response = await jsonFetch('/admin/content/media', {
+    token: editorToken,
+    method: 'POST',
+    body: {
+      mediaType: 'ebook',
+      fileName: 'secret.pdf',
+      storageKey: privateSecretKey,
+      mimeType: 'application/pdf',
+      depictionPolicyConfirmed: true
+    }
+  });
+  assert.equal(response.status, 403);
+  assert.equal(response.payload.code, 'ADMIN_ROLE_REQUIRED');
+  assert.equal(await MediaAsset.count(), before, 'aucun média ne doit être créé');
+  assert.equal(
+    await MediaAsset.count({ where: { storageKey: privateSecretKey } }),
+    0,
+    'la clé privée ne doit pas être référencée'
+  );
+});
+
+test('un EDITOR peut toujours modifier un champ éditorial du livre', async () => {
+  const description = 'Description corrigée par un éditeur.';
+  const response = await jsonFetch(`/admin/content/books/${book.id}`, {
+    token: editorToken,
+    method: 'PATCH',
+    body: { description }
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.payload));
+  assert.equal(response.payload.description, description);
+  const stored = await Book.findByPk(book.id);
+  assert.equal(stored.description, description);
+  assert.equal(stored.fileStorageKey, originalPdfKey);
+  assert.equal(Number(stored.price), 20);
+});

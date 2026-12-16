@@ -269,6 +269,10 @@ function isPrivileged(user) {
   return ['ADMIN', 'SUPER_ADMIN', 'EDITOR', 'REVIEWER'].includes(user?.role);
 }
 
+function isAdministrator(user) {
+  return ['ADMIN', 'SUPER_ADMIN'].includes(user?.role);
+}
+
 function httpError(message, status, code) {
   const error = new Error(message);
   error.status = status;
@@ -3642,6 +3646,12 @@ router.patch('/admin/content/videos/:id', ...contentEditors, validateBody(schema
   try {
     const video = await StoryVideo.findByPk(parseId(req.params.id, 'Vidéo'));
     if (!video) return res.status(404).json({ message: 'Vidéo introuvable.' });
+    if (req.body.status !== undefined && !isAdministrator(req.user)) {
+      return res.status(403).json({
+        message: 'La publication et le changement de statut des vidéos sont réservés aux administrateurs. Utilisez la soumission en révision.',
+        code: 'STATUS_ACTION_REQUIRED'
+      });
+    }
     if (req.body.partId &&
       !await StoryPart.findOne({ where: { id: req.body.partId, storyId: video.storyId } })) {
       return res.status(400).json({ message: 'La partie vidéo ne correspond pas à cette histoire.' });
@@ -4122,6 +4132,28 @@ function normalizeBookAvailability(fields, current = {}) {
   return values;
 }
 
+const BOOK_ADMIN_ONLY_FIELDS = [
+  'price',
+  'digitalPrice',
+  'fileStorageKey',
+  'previewFileKey',
+  'availabilityMode',
+  'format'
+];
+
+function sameStoredBookValue(field, current, next) {
+  if (next === undefined) return true;
+  if (current === null || current === undefined) return next === null || next === '';
+  if (field === 'price' || field === 'digitalPrice') return Number(current) === Number(next);
+  return String(current) === String(next);
+}
+
+function changedAdminOnlyBookFields(book, body) {
+  return BOOK_ADMIN_ONLY_FIELDS.filter((field) =>
+    body[field] !== undefined && !sameStoredBookValue(field, book[field], body[field])
+  );
+}
+
 /** A printed destination without a fee would ship for free: refuse to save it. */
 function assertShippingFeesComplete(fields) {
   const missing = shippingCountriesWithoutFee(fields);
@@ -4164,6 +4196,19 @@ router.patch('/admin/content/books/:id', ...contentEditors, validateBody(schemas
   try {
     const book = await Book.findByPk(parseId(req.params.id, 'Livre'));
     if (!book) return res.status(404).json({ message: 'Livre introuvable.' });
+    // Un éditeur peut corriger le contenu, pas les conditions commerciales ni
+    // le fichier PDF. Les champs renvoyés à l'identique par le formulaire
+    // restent acceptés pour ne pas bloquer une simple correction de texte.
+    if (!isAdministrator(req.user)) {
+      const restricted = changedAdminOnlyBookFields(book, req.body);
+      if (restricted.length) {
+        return res.status(403).json({
+          message: 'La modification des prix, des formats de vente et des fichiers PDF est réservée aux administrateurs.',
+          code: 'ADMIN_ROLE_REQUIRED',
+          fields: restricted
+        });
+      }
+    }
     const values = normalizeBookAvailability({ ...req.body }, book);
     assertShippingFeesComplete({ ...book.toJSON(), ...values });
     if (values.status !== undefined || values.isPublished !== undefined) {
@@ -4308,6 +4353,12 @@ router.post('/admin/content/images', ...contentEditors, blockImageRateLimit, pub
 
 router.post('/admin/content/media', ...contentEditors, validateBody(schemas.mediaSchema), async (req, res, next) => {
   try {
+    if (req.body.storageKey && !isAdministrator(req.user)) {
+      return res.status(403).json({
+        message: 'L’association d’un fichier privé existant est réservée aux administrateurs.',
+        code: 'ADMIN_ROLE_REQUIRED'
+      });
+    }
     if (req.body.partId) {
       const part = await StoryPart.findByPk(req.body.partId);
       if (!part || req.body.storyId && part.storyId !== req.body.storyId) {
@@ -4334,6 +4385,12 @@ router.post('/admin/content/media', ...contentEditors, validateBody(schemas.medi
 
 router.post('/admin/content/media/upload-url', ...contentEditors, validateBody(schemas.mediaUploadSchema), async (req, res, next) => {
   try {
+    if (req.body.mediaType === 'ebook' && req.body.bookId && !isAdministrator(req.user)) {
+      return res.status(403).json({
+        message: 'Le remplacement du PDF d’un livre est réservé aux administrateurs.',
+        code: 'ADMIN_ROLE_REQUIRED'
+      });
+    }
     const maxBytes = getMaxDocumentBytes();
     if (req.body.partId) {
       const part = await StoryPart.findByPk(req.body.partId);
@@ -4451,6 +4508,12 @@ router.post('/admin/content/media/:id/complete', ...contentEditors, async (req, 
     const media = await MediaAsset.findByPk(parseId(req.params.id, 'Média'));
     if (!media || media.uploadedBy !== req.user.id) {
       return res.status(404).json({ message: 'Média introuvable.' });
+    }
+    if (media.mediaType === 'ebook' && media.bookId && !isAdministrator(req.user)) {
+      return res.status(403).json({
+        message: 'La finalisation d’un PDF de livre est réservée aux administrateurs.',
+        code: 'ADMIN_ROLE_REQUIRED'
+      });
     }
     if (!media.metadata?.uploadPending || !media.metadata.uploadKey) {
       return res.status(409).json({ message: 'Ce dépôt est déjà finalisé ou ne possède pas de fichier en attente.' });
