@@ -1,6 +1,25 @@
 const { z } = require('zod');
+const { isSameOriginMediaPath } = require('../utils/mediaOrigins');
 
 const language = z.enum(['ar', 'en', 'fr']);
+
+function isAllowedReturnPhoto(value) {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (isSameOriginMediaPath(trimmed)) return true;
+  let url;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  return url.protocol === 'https:' && Boolean(url.hostname) && !url.username && !url.password;
+}
+
+const returnPhotoSchema = z.string().trim().min(3).max(1000).refine(isAllowedReturnPhoto, {
+  message: 'Chaque photo doit être une URL https:// ou un chemin média interne.'
+});
 
 const selectionSchema = z.object({
   orderItemId: z.number().int().positive().optional(),
@@ -21,7 +40,7 @@ const createReturnSchema = orderOrBox.and(z.object({
   items: z.array(selectionSchema).min(1).max(50),
   reason: z.string().trim().min(2).max(80),
   reasonDetails: z.string().trim().max(4000).optional(),
-  photos: z.array(z.string().trim().min(3).max(1000)).max(8).optional(),
+  photos: z.array(returnPhotoSchema).max(8).optional(),
   language: language.optional(),
   sellerFault: z.boolean().optional(),
   overrideReason: z.string().trim().max(2000).optional()

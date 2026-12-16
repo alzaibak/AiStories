@@ -644,6 +644,55 @@ test('créer un retour écrit le RMA, les lignes, les événements et l’audit'
   assert.equal(await env.models.ReturnRequest.count(), 2);
 });
 
+test('les photos de retour acceptent https et les chemins média internes mais refusent les autres schémas', async () => {
+  const env = await ready;
+  await env.truncate();
+  const context = await fixtures(env);
+  const base = {
+    orderId: context.order.id,
+    reason: 'no_longer_needed',
+    items: [{ orderItemId: context.items[0].id, quantity: 1 }]
+  };
+
+  for (const photo of [
+    'javascript:alert(1)',
+    'data:image/png;base64,AAAA',
+    'http://example.test/photo.jpg',
+    '//example.test/photo.jpg',
+    'file:///etc/passwd',
+    'ftp://example.test/photo.jpg',
+    'https://user:pass@example.test/photo.jpg',
+    '/admin/returns',
+    'uploads/public/photo.jpg'
+  ]) {
+    const refused = await env.request('POST', '/me/returns', {
+      token: context.readerToken,
+      body: { ...base, photos: [photo] }
+    });
+    assert.equal(refused.status, 422, photo);
+    assert.equal(refused.data.code, 'VALIDATION_FAILED', photo);
+    assert.ok(
+      Object.keys(refused.data.fields || {}).some((field) => field === 'photos' || field.startsWith('photos[')),
+      `le champ photos doit être signalé pour ${photo}`
+    );
+  }
+  assert.equal(await env.models.ReturnRequest.count(), 0, 'aucun retour invalide ne doit être créé');
+
+  const photos = [
+    'https://cdn.example.test/retour.jpg',
+    '/uploads/public/covers/retour.webp',
+    '/media-assets/12/url'
+  ];
+  const accepted = await env.request('POST', '/me/returns', {
+    token: context.readerToken,
+    body: { ...base, photos }
+  });
+  assert.equal(accepted.status, 201, JSON.stringify(accepted.data));
+  assert.deepEqual(accepted.data.photos, photos);
+  const row = await env.models.ReturnRequest.findByPk(accepted.data.id);
+  assert.deepEqual(row.photos, photos);
+});
+
 test('les réponses lecteur des retours masquent les champs internes et staff', async () => {
   const env = await ready;
   await env.truncate();
