@@ -889,6 +889,34 @@ test('la déconnexion révoque le jeton copié sans déconnecter les autres appa
   assert.equal((await env.request('GET', '/auth/me', { token: secondToken })).status, 401);
 });
 
+test('le logout journalise un événement de sécurité lors de la révocation de la session', async () => {
+  const env = await ready;
+  const reader = await env.createReader({ email: 'audit-logout@exemple.test' });
+  const login = await env.request('POST', '/auth/login', {
+    body: { email: reader.email, password: READER_PASSWORD }
+  });
+  assert.equal(login.status, 200);
+  const cookies = responseCookies(login);
+  const token = cookieValue(findCookie(cookies, 'stories_sid'));
+  const { jti } = jwt.verify(token, JWT_SECRET);
+
+  const logout = await env.request('POST', '/auth/logout', { cookie: cookieHeader(cookies) });
+  assert.equal(logout.status, 204);
+
+  const events = await env.models.SecurityEvent.findAll({ where: { type: 'session_revoked' } });
+  assert.equal(events.length, 1);
+  assert.equal(events[0].userId, reader.id);
+  assert.equal(events[0].severity, 'info');
+  assert.equal(events[0].route, '/api/v1/auth/logout');
+  assert.equal(events[0].method, 'POST');
+  assert.equal(events[0].metadata.jti, jti);
+
+  // Un second logout avec la même session déjà révoquée ne crée pas de doublon.
+  const repeated = await env.request('POST', '/auth/logout', { cookie: cookieHeader(cookies) });
+  assert.equal(repeated.status, 204);
+  assert.equal(await env.models.SecurityEvent.count({ where: { type: 'session_revoked' } }), 1);
+});
+
 test('le nettoyage supprime les révocations expirées et garde les sessions actives', async () => {
   const env = await ready;
   const reader = await env.createReader({ email: 'nettoyage-sessions@exemple.test' });

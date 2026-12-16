@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const { Op, fn, col, where } = require('sequelize');
 const { getSessionCookie } = require('./sessionCookies');
+const { logSecurityEvent } = require('./securityEvents');
 
 function activeRevokedSessions(revokedSessions, nowSeconds = Math.floor(Date.now() / 1000)) {
   if (!Array.isArray(revokedSessions)) return [];
@@ -82,6 +83,7 @@ async function revokeRequestSessions(req, User) {
     ? claims.exp
     : Math.floor(Date.now() / 1000) + 3 * 24 * 60 * 60;
 
+  let newlyRevoked = false;
   await User.sequelize.transaction(async (transaction) => {
     const user = await User.findByPk(claims.id, {
       transaction,
@@ -92,11 +94,21 @@ async function revokeRequestSessions(req, User) {
     const merged = new Map(
       activeRevokedSessions(user.revokedSessions, now).map((entry) => [entry.jti, entry.exp])
     );
+    if (!merged.has(claims.jti)) newlyRevoked = true;
     merged.set(claims.jti, exp);
     user.revokedSessions = [...merged].map(([jti, entryExp]) => ({ jti, exp: entryExp }));
     user.changed('revokedSessions', true);
     await user.save({ transaction });
   });
+  if (newlyRevoked) {
+    await logSecurityEvent(req, {
+      type: 'session_revoked',
+      severity: 'info',
+      reason: 'Session révoquée lors de la déconnexion.',
+      userId: claims.id,
+      metadata: { jti: claims.jti }
+    });
+  }
 }
 
 module.exports = {
