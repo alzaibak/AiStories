@@ -59,10 +59,10 @@ test('la documentation OpenAPI ne décrit que des routes réelles et mesure sa c
   const registered = collectRegisteredRoutes(app._router.stack);
   const documentedSet = new Set(documented);
 
-  // Contrat publié : 122 opérations. Le nombre est figé volontairement, mais il
+  // Contrat publié : 124 opérations. Le nombre est figé volontairement, mais il
   // est désormais adossé aux routes réelles ci-dessous au lieu de dériver seul.
   assert.equal(openApiDocument.openapi, '3.0.3');
-  assert.equal(documented.length, 122);
+  assert.equal(documented.length, 124);
 
   // Aucune opération fantôme : chaque entrée documentée correspond à une route
   // réellement montée dans l'application.
