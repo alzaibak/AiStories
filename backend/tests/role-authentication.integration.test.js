@@ -467,6 +467,38 @@ test('les échecs de connexion lecteur et admin sont journalisés sans secret', 
   assert.equal(await env.models.AuditLog.count(), 0, 'aucune connexion réussie journalisée');
 });
 
+test('un compte verrouillé avec un mauvais mot de passe répond comme un compte inconnu', async () => {
+  const env = await ready;
+  const lockedReader = await env.createReader({
+    email: 'verrouille-comparaison@exemple.test',
+    loginLockedUntil: new Date(Date.now() + 15 * 60 * 1000),
+    loginFailedAttempts: 0
+  });
+
+  const unknown = await env.request('POST', '/auth/login', {
+    body: { email: 'inconnu-comparaison@exemple.test', password: 'MauvaisMotDePasse2026!' }
+  });
+  const locked = await env.request('POST', '/auth/login', {
+    body: { email: lockedReader.email, password: 'MauvaisMotDePasse2026!' }
+  });
+  assert.equal(unknown.status, 401);
+  assert.equal(locked.status, 401, 'un mauvais mot de passe ne doit pas révéler le verrouillage');
+  assert.deepEqual(locked.data, unknown.data);
+  assert.equal(locked.headers.get('retry-after'), unknown.headers.get('retry-after'));
+
+  const correct = await env.request('POST', '/auth/login', {
+    body: { email: lockedReader.email, password: READER_PASSWORD }
+  });
+  assert.equal(correct.status, 429, 'les bons identifiants d’un compte verrouillé donnent 429');
+  assert.match(correct.data.message, /verrouillé/);
+  assert.equal(correct.data.token, undefined);
+  assert.equal(locked.data.token, undefined);
+
+  await lockedReader.reload();
+  assert.equal(lockedReader.loginFailedAttempts, 0, 'un essai sur un compte verrouillé ne modifie pas le compteur');
+  assert.ok(new Date(lockedReader.loginLockedUntil) > new Date(), 'le verrouillage reste actif');
+});
+
 test('le code de vérification e-mail est écrit en base, envoyé, puis consommé', async () => {
   const env = await ready;
   const reader = await env.createReader({ email: 'verif@exemple.test', emailVerifiedAt: null });

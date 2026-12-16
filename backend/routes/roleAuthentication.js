@@ -397,18 +397,17 @@ router.post('/auth/login', validateBody(loginSchema), async (req, res, next) => 
       });
       return res.status(401).json({ message: 'Identifiants invalides ou compte indisponible.' });
     }
-    if (user.loginLockedUntil && new Date(user.loginLockedUntil) > new Date()) {
-      await logSecurityEvent(req, {
-        type: 'reader_login_failed',
-        severity: 'warning',
-        reason: 'account_locked',
-        metadata: { accountId: user.id }
-      });
-      return res.status(429).json({
-        message: 'Compte temporairement verrouillé après plusieurs tentatives. Réessayez plus tard.'
-      });
-    }
+    const isLocked = Boolean(user.loginLockedUntil && new Date(user.loginLockedUntil) > new Date());
     if (!await verifyPassword(req.body.password, user.passwordHash)) {
+      if (isLocked) {
+        await logSecurityEvent(req, {
+          type: 'reader_login_failed',
+          severity: 'warning',
+          reason: 'account_locked',
+          metadata: { accountId: user.id }
+        });
+        return res.status(401).json({ message: 'Identifiants invalides ou compte indisponible.' });
+      }
       const attempts = (user.loginFailedAttempts || 0) + 1;
       let locked = false;
       user.loginFailedAttempts = attempts;
@@ -429,6 +428,17 @@ router.post('/auth/login', validateBody(loginSchema), async (req, res, next) => 
         }
       });
       return res.status(401).json({ message: 'Identifiants invalides ou compte indisponible.' });
+    }
+    if (isLocked) {
+      await logSecurityEvent(req, {
+        type: 'reader_login_failed',
+        severity: 'warning',
+        reason: 'account_locked',
+        metadata: { accountId: user.id }
+      });
+      return res.status(429).json({
+        message: 'Compte temporairement verrouillé après plusieurs tentatives. Réessayez plus tard.'
+      });
     }
     if (!user.emailVerifiedAt) {
       await logSecurityEvent(req, {
