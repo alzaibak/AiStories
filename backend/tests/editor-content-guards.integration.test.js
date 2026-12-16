@@ -240,6 +240,103 @@ test('un EDITOR ne peut pas modifier le prix ni le prix numérique d’un livre'
   assert.equal(Number(after.digitalPrice), Number(before.digitalPrice));
 });
 
+test('un EDITOR ne peut pas modifier les conditions commerciales et de livraison d’un livre', async () => {
+  const before = await Book.findByPk(book.id);
+  const attempts = [
+    ['currency', 'USD'],
+    ['stockQuantity', 0],
+    ['isReturnable', false],
+    ['returnWindowDays', 3],
+    ['shippingCountries', ['FR', 'MA']],
+    ['shippingFees', { FR: 9.99 }],
+    ['shippingFreeOver', 25]
+  ];
+
+  for (const [field, value] of attempts) {
+    const response = await jsonFetch(`/admin/content/books/${book.id}`, {
+      token: editorToken,
+      method: 'PATCH',
+      body: { [field]: value }
+    });
+    assert.equal(response.status, 403, field);
+    assert.equal(response.payload.code, 'ADMIN_ROLE_REQUIRED', field);
+    assert.deepEqual(response.payload.fields, [field], field);
+  }
+
+  const after = await Book.findByPk(book.id);
+  assert.equal(after.currency, before.currency);
+  assert.equal(after.stockQuantity, before.stockQuantity);
+  assert.equal(after.isReturnable, before.isReturnable);
+  assert.equal(after.returnWindowDays, before.returnWindowDays);
+  assert.deepEqual(after.shippingCountries, before.shippingCountries);
+  assert.deepEqual(after.shippingFees, before.shippingFees);
+  assert.equal(after.shippingFreeOver, before.shippingFreeOver);
+
+  // Une correction éditoriale qui renvoie les valeurs inchangées reste permise.
+  const unchanged = await jsonFetch(`/admin/content/books/${book.id}`, {
+    token: editorToken,
+    method: 'PATCH',
+    body: {
+      title: `Livre garde ${suffix}`,
+      currency: before.currency,
+      stockQuantity: before.stockQuantity,
+      isReturnable: before.isReturnable,
+      returnWindowDays: before.returnWindowDays,
+      shippingCountries: before.shippingCountries,
+      shippingFees: before.shippingFees,
+      shippingFreeOver: before.shippingFreeOver
+    }
+  });
+  assert.equal(unchanged.status, 200, JSON.stringify(unchanged.payload));
+});
+
+test('un ADMIN peut modifier les conditions commerciales et de livraison d’un livre', async () => {
+  const adminBook = await Book.create({
+    title: `Livre conditions admin ${suffix}`,
+    slug: `livre-conditions-admin-${suffix}`,
+    description: 'Livre de test des conditions commerciales.',
+    translations: {},
+    availabilityMode: 'both',
+    format: 'print',
+    price: 20,
+    digitalPrice: 8,
+    currency: 'EUR',
+    stockQuantity: 5,
+    isReturnable: true,
+    returnWindowDays: 14,
+    shippingCountries: ['FR'],
+    shippingFees: { FR: 5 },
+    shippingFreeOver: 40,
+    status: 'draft',
+    isPublished: false
+  });
+  createdBookIds.push(adminBook.id);
+
+  const response = await jsonFetch(`/admin/content/books/${adminBook.id}`, {
+    token: adminToken,
+    method: 'PATCH',
+    body: {
+      currency: 'USD',
+      stockQuantity: 9,
+      isReturnable: false,
+      returnWindowDays: 7,
+      shippingCountries: ['FR', 'MA'],
+      shippingFees: { FR: 8, MA: 12 },
+      shippingFreeOver: 60
+    }
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.payload));
+
+  const stored = await Book.findByPk(adminBook.id);
+  assert.equal(stored.currency, 'USD');
+  assert.equal(stored.stockQuantity, 9);
+  assert.equal(stored.isReturnable, false);
+  assert.equal(stored.returnWindowDays, 7);
+  assert.deepEqual(stored.shippingCountries, ['FR', 'MA']);
+  assert.deepEqual(stored.shippingFees, { FR: 8, MA: 12 });
+  assert.equal(Number(stored.shippingFreeOver), 60);
+});
+
 test('un EDITOR ne peut pas modifier le fichier PDF d’un livre', async () => {
   const response = await jsonFetch(`/admin/content/books/${book.id}`, {
     token: editorToken,

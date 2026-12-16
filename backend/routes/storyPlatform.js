@@ -4180,16 +4180,48 @@ function normalizeBookAvailability(fields, current = {}) {
 const BOOK_ADMIN_ONLY_FIELDS = [
   'price',
   'digitalPrice',
+  'currency',
+  'stockQuantity',
+  'isReturnable',
+  'returnWindowDays',
+  'shippingCountries',
+  'shippingFees',
+  'shippingFreeOver',
   'fileStorageKey',
   'previewFileKey',
   'availabilityMode',
   'format'
 ];
 
+const BOOK_NUMERIC_FIELDS = new Set([
+  'price', 'digitalPrice', 'stockQuantity', 'returnWindowDays', 'shippingFreeOver'
+]);
+
+function sameShippingCountries(current, next) {
+  const normalize = (value) => (Array.isArray(value)
+    ? value.map((code) => String(code).trim().toUpperCase()).sort()
+    : []);
+  return JSON.stringify(normalize(current)) === JSON.stringify(normalize(next));
+}
+
+function sameShippingFees(current, next) {
+  const normalize = (value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+    return Object.fromEntries(Object.entries(value)
+      .map(([country, fee]) => [String(country).trim().toUpperCase(), Number(fee)])
+      .sort(([left], [right]) => left.localeCompare(right)));
+  };
+  return JSON.stringify(normalize(current)) === JSON.stringify(normalize(next));
+}
+
 function sameStoredBookValue(field, current, next) {
   if (next === undefined) return true;
   if (current === null || current === undefined) return next === null || next === '';
-  if (field === 'price' || field === 'digitalPrice') return Number(current) === Number(next);
+  if (BOOK_NUMERIC_FIELDS.has(field)) return Number(current) === Number(next);
+  if (field === 'isReturnable') return Boolean(current) === Boolean(next);
+  if (field === 'currency') return String(current).trim().toUpperCase() === String(next).trim().toUpperCase();
+  if (field === 'shippingCountries') return sameShippingCountries(current, next);
+  if (field === 'shippingFees') return sameShippingFees(current, next);
   return String(current) === String(next);
 }
 
@@ -4277,7 +4309,7 @@ router.patch('/admin/content/books/:id', ...contentEditors, rejectEditorBookFile
       const restricted = changedAdminOnlyBookFields(book, req.body);
       if (restricted.length) {
         return res.status(403).json({
-          message: 'La modification des prix, des formats de vente et des fichiers PDF est réservée aux administrateurs.',
+          message: 'La modification des prix, des conditions commerciales, des formats de vente et des fichiers PDF est réservée aux administrateurs.',
           code: 'ADMIN_ROLE_REQUIRED',
           fields: restricted
         });
