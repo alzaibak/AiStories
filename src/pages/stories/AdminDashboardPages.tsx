@@ -600,7 +600,7 @@ export function AdminBooksPage() {
   return <div className="mx-auto max-w-7xl space-y-6">
     <header className="flex flex-wrap items-end justify-between gap-4">
       <div><p className="text-sm font-bold text-emerald-700">{t('التجارة', language)}</p><h1 className="mt-1 text-3xl font-black">{t('الكتب والكتب الإلكترونية', language)}</h1></div>
-      {isAdmin && <Link to={`/${locale}/admin/shop/books/new`} className="rounded-xl bg-emerald-900 px-4 py-2.5 text-sm font-bold text-white">{t('إضافة كتاب', language)}</Link>}
+      <Link to={`/${locale}/admin/shop/books/new`} className="rounded-xl bg-emerald-900 px-4 py-2.5 text-sm font-bold text-white">{t('إضافة كتاب', language)}</Link>
     </header>
     <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
       <div className="flex flex-wrap gap-3">

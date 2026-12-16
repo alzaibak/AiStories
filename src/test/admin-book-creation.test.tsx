@@ -85,38 +85,34 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
-describe('création de livre réservée aux administrateurs', () => {
-  it('masque le bouton d’ajout de livre pour un éditeur sans retirer la modification', async () => {
+describe('accès à la création de livre', () => {
+  it('montre le bouton d’ajout de livre à un éditeur sans retirer la modification', async () => {
     auth.role = 'EDITOR';
     await renderAt('/fr/admin/shop/books');
 
-    expect(container?.querySelector('a[href="/fr/admin/shop/books/new"]')).toBeNull();
+    expect(container?.querySelector('a[href="/fr/admin/shop/books/new"]')).not.toBeNull();
     expect(container?.querySelector('a[href="/fr/admin/shop/books/11/edit"]')).not.toBeNull();
     expect(container?.textContent).toContain('Livre existant');
   });
 
-  it('montre le bouton d’ajout de livre pour un administrateur', async () => {
+  it('montre le bouton d’ajout de livre à un administrateur', async () => {
     await renderAt('/fr/admin/shop/books');
 
     expect(container?.querySelector('a[href="/fr/admin/shop/books/new"]')).not.toBeNull();
   });
 
-  it('remplace le formulaire d’ajout par un message clair pour un éditeur', async () => {
+  it('montre le formulaire d’ajout de livre à un éditeur', async () => {
     auth.role = 'EDITOR';
     await renderAt('/fr/admin/shop/books/new');
 
-    expect(container?.textContent).toContain('La création d’un nouveau livre est réservée aux administrateurs.');
-    expect(container?.textContent).not.toContain('Ajouter un livre dans ses langues');
-    expect(container?.querySelector('form')).toBeNull();
-    expect(container?.querySelector('a[href="/fr/admin/shop/books"]')).not.toBeNull();
-    expect(apiMock.post).not.toHaveBeenCalled();
+    expect(container?.textContent).toContain('Ajouter un livre dans ses langues');
+    expect(container?.querySelector('form')).not.toBeNull();
   });
 
   it('montre le formulaire d’ajout de livre à un administrateur', async () => {
     await renderAt('/fr/admin/shop/books/new');
 
     expect(container?.textContent).toContain('Ajouter un livre dans ses langues');
-    expect(container?.textContent).not.toContain('La création d’un nouveau livre est réservée aux administrateurs.');
     expect(container?.querySelector('form')).not.toBeNull();
   });
 });

@@ -5,7 +5,7 @@ const fetch = require('./support/localFetch');
  *
  * Un EDITOR peut corriger le contenu éditorial, mais ne peut pas :
  * - modifier le prix ou le fichier PDF d'un livre ;
- * - créer un livre avec un prix, un fichier PDF ou bookFiles ;
+ * - créer un livre en brouillon avec des valeurs sûres forcées (prix 0, aucun PDF), même s'il envoie des champs commerciaux ;
  * - remplacer le PDF d'un livre par un dépôt média ;
  * - publier une vidéo, changer son statut via PATCH ou créer une vidéo publiée ;
  * - créer un média qui pointe vers un fichier privé existant.
@@ -343,39 +343,55 @@ test('un EDITOR ne peut pas créer un média pointant vers un fichier privé', a
   );
 });
 
-test('un EDITOR ne peut pas créer un livre avec un prix, un fichier PDF ou bookFiles', async () => {
+test('un EDITOR peut créer un livre en brouillon avec des valeurs sûres forcées', async () => {
   const slug = `livre-editor-${suffix}`;
   const response = await jsonFetch('/admin/content/books', {
     token: editorToken,
     method: 'POST',
     body: {
-      title: 'Livre interdit',
+      title: 'Livre éditeur',
       slug,
-      translations: { ar: { title: 'كتاب ممنوع' } },
+      translations: { ar: { title: 'كتاب المحرر' } },
       availabilityMode: 'digital_only',
       format: 'ebook',
-      price: 1,
-      digitalPrice: 0,
+      price: 49,
+      digitalPrice: 19,
       currency: 'EUR',
       fileStorageKey: attackerPdfKey,
       previewFileKey: attackerPdfKey,
-      bookFiles: { ar: { key: attackerPdfKey, name: 'attacker.pdf' } }
+      bookFiles: { ar: { key: attackerPdfKey, name: 'attacker.pdf' } },
+      isPublished: true,
+      status: 'published'
     }
   });
-  assert.equal(response.status, 403);
-  assert.equal(response.payload.code, 'ADMIN_ROLE_REQUIRED');
-  for (const field of [
-    'price',
-    'digitalPrice',
-    'fileStorageKey',
-    'previewFileKey',
-    'availabilityMode',
-    'format',
-    'bookFiles'
-  ]) {
-    assert.ok(response.payload.fields.includes(field), `fields doit citer ${field}`);
-  }
-  assert.equal(await Book.count({ where: { slug } }), 0, 'aucun livre ne doit être créé');
+  assert.equal(response.status, 201, JSON.stringify(response.payload));
+  createdBookIds.push(response.payload.id);
+
+  const stored = await Book.findByPk(response.payload.id);
+  assert.ok(stored, 'le livre doit être créé');
+  assert.equal(stored.slug, slug);
+  assert.equal(Number(stored.price), 0);
+  assert.equal(Number(stored.digitalPrice), 0);
+  assert.equal(stored.fileStorageKey, null);
+  assert.equal(stored.previewFileKey, null);
+  assert.equal(stored.bookFiles, null);
+  assert.equal(stored.isPublished, false);
+  assert.equal(stored.status, 'draft');
+  assert.equal(stored.publishedAt, null);
+
+  const upload = await jsonFetch('/admin/content/media/upload-url', {
+    token: editorToken,
+    method: 'POST',
+    body: {
+      bookId: stored.id,
+      mediaType: 'ebook',
+      fileName: 'attacker.pdf',
+      mimeType: 'application/pdf',
+      depictionPolicyConfirmed: true
+    }
+  });
+  assert.equal(upload.status, 403);
+  assert.equal(upload.payload.code, 'ADMIN_ROLE_REQUIRED');
 });
 
 test('un EDITOR ne peut pas définir bookFiles sur un livre', async () => {

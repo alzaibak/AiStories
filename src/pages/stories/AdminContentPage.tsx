@@ -1366,7 +1366,7 @@ export default function AdminContentPage() {
         </div>
       </section>}
 
-      {isBookForm && (bookId || isPublisher ? <section className="rounded-3xl border border-emerald-950/10 bg-white p-6 sm:p-8">
+      {isBookForm && <section className="rounded-3xl border border-emerald-950/10 bg-white p-6 sm:p-8">
         <h2 className="mb-5 text-xl font-extrabold text-emerald-950">{bookId ? 'تعديل الكتاب' : pendingBookId ? 'استكمال رفع ملف PDF' : 'إضافة كتاب بلغاته'}</h2>
         <form onChange={() => setHasUnsavedChanges(true)} onSubmit={saveBook} className="space-y-7">
           <StorySectionHeader number={bookSectionNumber('info')} title="معلومات الكتاب" hint="العنوان والوصف بكل لغة. العربية إلزامية والباقي اختياري." />
@@ -1537,10 +1537,7 @@ export default function AdminContentPage() {
           <label className="inline-flex items-center gap-2 text-sm font-semibold"><input type="checkbox" disabled={!isPublisher} checked={bookForm.isPublished} onChange={(event) => setBookForm({ ...bookForm, isPublished: event.target.checked })} /> نشر الكتاب الآن<FieldError errors={errorsFor('book')} field="isPublished" /></label>
           <button disabled={busy || (bookForm.availabilityMode === 'digital_only' && bookForm.isPublished && !bookHasPdf)} className={submitClass}>{translateText(bookId ? 'حفظ التعديلات' : 'حفظ الكتاب', locale as Language)}</button>
         </form>
-      </section> : <section role="alert" className="rounded-3xl border border-amber-200 bg-amber-50 p-6 text-amber-950 sm:p-8">
-        <h2 className="text-xl font-extrabold">{translateText('إنشاء كتاب جديد متاح للمسؤولين فقط.', locale as Language)}</h2>
-        <Link to={`/${locale}/admin/shop/books`} className="mt-4 inline-block rounded-xl bg-emerald-900 px-4 py-2.5 text-sm font-bold text-white">{translateText('الكتب والكتب الإلكترونية', locale as Language)}</Link>
-      </section>)}
+      </section>}
   </main>;
   return translateTree(content, locale as Language);
 }

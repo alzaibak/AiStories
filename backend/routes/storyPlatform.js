@@ -4212,18 +4212,20 @@ function rejectEditorBookFiles(req, res, next) {
   next();
 }
 
-function rejectEditorBookCreate(req, res, next) {
-  if (isAdministrator(req.user)) return next();
-  const restricted = [...BOOK_ADMIN_ONLY_FIELDS, 'bookFiles']
-    .filter((field) => req.body?.[field] !== undefined);
-  if (restricted.length) {
-    return res.status(403).json({
-      message: 'La création d’un livre avec un prix, un format de vente ou un fichier PDF est réservée aux administrateurs.',
-      code: 'ADMIN_ROLE_REQUIRED',
-      fields: restricted
-    });
-  }
-  next();
+// Un éditeur peut créer un livre, mais uniquement comme brouillon sûr :
+// prix à 0, aucun fichier PDF et aucune publication. Les champs envoyés par
+// le client sont conservés pour le contenu éditorial et écrasés pour le reste.
+const EDITOR_BOOK_SAFE_CREATE_VALUES = {
+  price: 0,
+  digitalPrice: 0,
+  fileStorageKey: null,
+  previewFileKey: null,
+  bookFiles: null
+};
+
+function sanitizeEditorBookCreate(user, fields) {
+  if (isAdministrator(user)) return fields;
+  return { ...fields, ...EDITOR_BOOK_SAFE_CREATE_VALUES };
 }
 
 /** A printed destination without a fee would ship for free: refuse to save it. */
@@ -4247,13 +4249,13 @@ router.get('/admin/content/books', ...contentEditors, async (req, res, next) => 
   }
 });
 
-router.post('/admin/content/books', ...contentEditors, rejectEditorBookCreate, validateBody(schemas.bookSchema), async (req, res, next) => {
+router.post('/admin/content/books', ...contentEditors, validateBody(schemas.bookSchema), async (req, res, next) => {
   try {
     const slug = await availableSlug(
       (candidate) => assertUniqueSlug(Book, candidate),
       contentSlug(req.body.slug, req.body.title, req.body.translations)
     );
-    const bookFields = normalizeBookAvailability({ ...req.body });
+    const bookFields = normalizeBookAvailability(sanitizeEditorBookCreate(req.user, { ...req.body }));
     assertShippingFeesComplete(bookFields);
     delete bookFields.isPublished;
     const book = await Book.create({ ...bookFields, slug, isPublished: false, status: 'draft' });
