@@ -111,7 +111,9 @@ Trois signaux, du plus fin au plus visible :
 
 1. ligne `[ALERTE]` dans `~/ai-stories-secrets/backup.log` ;
 2. `backup-status.json` : `ok: false` et la liste des problèmes ;
-3. `npm run db:backup:status` (code 1) et `GET /api/v1/health/backup` (503).
+3. `npm run db:backup:status` (code 1) et `GET /api/v1/health/backup` (503 ; session `ADMIN` ou `SUPER_ADMIN` requise, 401/403 sinon).
+
+`GET /api/v1/health/backup` est réservé aux rôles `ADMIN` et `SUPER_ADMIN` (`authenticate` + `allowRoles`) et répond avec `Cache-Control: private, no-store` : 200 si la copie est fraîche, 503 sinon. `GET /api/v1/health` reste public.
 
 E-mail facultatif : `BACKUP_ALERT_EMAIL` et un SMTP (`SMTP_HOST`, `SMTP_PORT`,
 `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`). Un échec d'envoi ne change pas le code

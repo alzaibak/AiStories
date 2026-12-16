@@ -1,6 +1,7 @@
 # Sécurité des routes d'écriture — AI stories
 
 **Date :** 2 décembre 2026
+**Mise à jour :** 16 décembre 2026 — rate limit de `POST /mystery-box/:slug/track`, avis publics anonymisés et accès administrateur à `GET /health/backup`.
 **Principe appliqué :** tout ce que le front-end envoie est non fiable. Le serveur authentifie, relit le statut en base, vérifie le rôle et la propriété, valide avec un schéma strict, recalcule les valeurs critiques et n'accepte que les transitions d'état prévues.
 **Phase :** audit + corrections ciblées (argent et droits d'abord), avec un test d'attaque par correction.
 **État des tests :** `node --test` dans `backend/` → **318 tests, 318 réussis, 0 échec** (8 nouveaux tests d'attaque).
@@ -114,7 +115,7 @@ Toutes les réponses d'erreur passent par `apiErrorResponse` : 5xx génériques,
 | Route | Auth | Rôle | Statut | Propriété | Validation |
 |---|---|---|---|---|---|
 | POST `/mystery-box/:slug/notify` | JWT optionnel | public | — | e-mail fourni | zod |
-| POST `/mystery-box/:slug/track` | — | public | — | — | zod |
+| POST `/mystery-box/:slug/track` | — | public | — | — | zod + **30/min par IP (route)** |
 | POST `/mystery-box/:slug/checkout` | JWT | READER | ACTIVE | réservation pour soi | zod + prix/stock serveur |
 | POST `/mystery-box/:slug/checkout/cancel` | JWT | READER | ACTIVE | `{ boxId, userId }` | — |
 | POST `/admin/mystery-boxes` | JWT | ADMIN/SUPER | ACTIVE | — | zod |
@@ -122,6 +123,8 @@ Toutes les réponses d'erreur passent par `apiErrorResponse` : 5xx génériques,
 | DELETE `/admin/mystery-boxes/:id` | JWT | ADMIN/SUPER | ACTIVE | — | — |
 | POST `/admin/mystery-boxes/:id/duplicate\|activate\|schedule\|deactivate\|archive` | JWT | ADMIN/SUPER | ACTIVE | — | zod (schedule) / — |
 | PATCH `/admin/mystery-boxes/purchases/:purchaseId/shipping` | JWT | ADMIN/SUPER | ACTIVE | — | zod |
+
+Le suivi `POST /mystery-box/:slug/track` passe par un limiteur de route dédié (`trackRateLimit`, `backend/routes/mysteryBox.js`) : **30 requêtes par minute et par IP**. Au-delà, la réponse est **429** avec `code: RATE_LIMITED` et le compteur n'est pas incrémenté. Le limiteur global de 300 requêtes / 15 min / IP reste appliqué.
 
 ### 2.6 Retours — parcours lecteur (`backend/routes/returns.js`)
 
@@ -182,6 +185,15 @@ Toutes les réponses d'erreur passent par `apiErrorResponse` : 5xx génériques,
 | POST `/admin/system/reminders/process` | JWT | ADMIN/SUPER | ACTIVE | — | — |
 | POST `/admin/community/badges/recompute` | JWT | ADMIN/SUPER | ACTIVE | — | — |
 | POST `/payments/webhook` | Signature | Stripe | — | — | brut + `constructEvent` + idempotence |
+
+### 2.9 Contrôles de lecture durcis
+
+| Route | Auth | Rôle | Statut | Contrôle |
+|---|---|---|---|---|
+| GET `/stories/:id/reviews` · GET `/books/:id/reviews` | — | public | — | Avis `approved` uniquement (100 max). L'auteur est anonymisé en initiales (`{ name: 'A.B.' }`) ou `{ name: 'Lecteur' }` ; jamais d'identifiant, de nom complet ni d'e-mail. |
+| GET `/health/backup` | JWT | ADMIN/SUPER_ADMIN | ACTIVE | 200 ou 503 ; réponse en `Cache-Control: private, no-store`. **401** sans jeton, **403** pour `READER` et `EDITOR`. `/health` reste public. |
+
+Tests de non-régression : `backend/tests/mystery-box-track-rate-limit.test.js`, `backend/tests/write-route-guards.test.js` (« les avis publics masquent l’identité complète du lecteur »), `backend/tests/health-backup-access.test.js`.
 
 ---
 

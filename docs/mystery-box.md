@@ -57,7 +57,7 @@ editing a box later cannot change what a buyer already bought.
 | GET | `/mystery-box/purchases/:id` | Buyer's purchase, contents revealed once paid. |
 | GET | `/me/mystery-boxes` | Buyer history with contents, fulfillment and shipping. |
 | POST | `/mystery-box/:slug/notify` | Email opt-in for the next box. |
-| POST | `/mystery-box/:slug/track` | `{event:"view"｜"header_click"}` for conversion stats. |
+| POST | `/mystery-box/:slug/track` | `{event:"view"｜"header_click"}` for conversion stats; limited to 30 requests/min per IP (429 `RATE_LIMITED`). |
 
 ## Admin API (`/api/v1/admin/mystery-boxes`, ADMIN/SUPER_ADMIN)
 

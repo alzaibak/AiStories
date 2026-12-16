@@ -2,6 +2,7 @@
 
 - **Périmètre** : API Express du dossier `backend/` (`/api/v1`, alias legacy `/api/admin`), soit **278 routes distinctes** (286 enregistrements de routeur).
 - **Date de l'audit** : 3 décembre 2026.
+- **Mise à jour** : 16 décembre 2026 — limiteur de route sur `mystery-box/{param}/track`, avis publics anonymisés, `GET /api/v1/health/backup` réservé aux administrateurs.
 - **Référentiel** : OWASP API Security Top 10, **édition 2023** (API1:2023 – API10:2023).
 - **Nature** : audit statique (lecture du code + inventaire généré à l'exécution). Aucun test intrusif, aucune modification de code.
 - **Aucun fichier applicatif n'a été modifié** par cet audit.
@@ -45,7 +46,7 @@ API4/API8 sur le proxy et les limiteurs, E3 API2 sur le verrouillage des comptes
      (comptage sur les 286 enregistrements, doublons inclus), dont **75 sans `validateBody`** :
      majoritairement des actions sans corps (suppressions, annulations, `feature`), des uploads multipart
      contrôlés par `multer` et des webhooks protégés par signature.
-   - Limiteurs de route : 4 seulement (quiz `start`/`attempts` 10/min, images 30/min, `upload-url` 60/h).
+   - Limiteurs de route : quiz `start`/`attempts` 10/min, images 30/min, `upload-url` 60/h, et `POST /api/v1/mystery-box/{param}/track` 30/min par IP (ajouté le 16 décembre 2026).
 2. **Lecture ciblée** des handlers et middlewares : `index.js`, `middleware/authorization.js`,
    `middleware/validation.js`, `middleware/storyValidation.js`, `routes/roleAuthentication.js`,
    `routes/security.js`, `routes/cart.js`, `routes/library.js`, `routes/returns.js` (+
@@ -68,6 +69,12 @@ Toutes les routes ci-dessous sont en plus soumises au limiteur global `300 requ�
 `rôle` = accès réservé au personnel, sans notion de propriété par utilisateur ; `compte (lu)` =
 contrôle de possession vérifié dans le handler ; `compte (détecté)` = déduit de l'inventaire.
 
+> Mise à jour du 16 décembre 2026 : les avis publics (`GET /api/v1/stories/{param}/reviews`
+> et `GET /api/v1/books/{param}/reviews`) n'exposent que les initiales de l'auteur
+> (`{ name: "A.B." }` ou `{ name: "Lecteur" }`), sans identifiant, nom complet ni e-mail.
+> `GET /api/v1/health/backup` exige une session `ADMIN` ou `SUPER_ADMIN` (401 sans jeton,
+> 403 sinon) et répond en `Cache-Control: private, no-store` ; `/api/v1/health` reste public.
+
 ### Catalogue public (22 routes)
 
 | Route | Auth | Rôle | Propriété | Validation | Limite |
@@ -89,9 +96,9 @@ contrôle de possession vérifié dans le handler ; `compte (détecté)` = dédu
 | `POST /api/v1/books/{param}/download-token` | JWT | tout compte | compte (lu) | aucune | global |
 | `GET /api/v1/books/{param}/local-download` | JWT | tout compte | compte (lu) | — | global |
 | `GET /api/v1/books/{param}/sample-download` | JWT | tout compte | compte (détecté) | — | global |
-| `GET /api/v1/stories/{param}/reviews` | non | — | public | — | global |
+| `GET /api/v1/stories/{param}/reviews` | non | — | public (auteur anonymisé : initiales) | — | global |
 | `POST /api/v1/stories/{param}/reviews` | JWT | READER | compte (détecté) | zod (3 champs) | global |
-| `GET /api/v1/books/{param}/reviews` | non | — | public | — | global |
+| `GET /api/v1/books/{param}/reviews` | non | — | public (auteur anonymisé : initiales) | — | global |
 | `POST /api/v1/books/{param}/reviews` | JWT | READER | compte (détecté) | zod (3 champs) | global |
 | `GET /api/v1/policy/{param}` | non | — | public | — | global |
 
@@ -200,7 +207,7 @@ ou révoqué répond `403` avant la lecture du livre.
 | `GET /api/v1/mystery-box/active` | non | — | public | — | global |
 | `GET /api/v1/mystery-box/purchases/{param}` | JWT | READER | compte (lu) | — | global |
 | `POST /api/v1/mystery-box/{param}/notify` | optionnelle | tout compte | public (opt.) | zod (2 champs) | global |
-| `POST /api/v1/mystery-box/{param}/track` | non | — | public | zod (1 champs) | global |
+| `POST /api/v1/mystery-box/{param}/track` | non | — | public | zod (1 champs) | 30/min par IP (route) |
 | `GET /api/v1/mystery-box/{param}` | optionnelle | tout compte | public (opt.) | — | global |
 | `POST /api/v1/mystery-box/{param}/checkout/cancel` | JWT | READER | compte (détecté) | aucune | global |
 | `POST /api/v1/mystery-box/{param}/checkout` | JWT | READER | compte (détecté) | zod (4 champs) | global |
@@ -430,6 +437,7 @@ ou révoqué répond `403` avant la lecture du livre.
 | `GET /api/v1/admin/community/badges/{param}/awards` | JWT | ADMIN, SUPER_ADMIN | rôle | — | global |
 | `GET /api/v1/admin/community/reports` | JWT | ADMIN, SUPER_ADMIN | rôle | — | global |
 | `GET /api/v1/admin/subscriptions` | JWT | ADMIN, SUPER_ADMIN | rôle | — | global |
+| `GET /api/v1/health/backup` | JWT | ADMIN, SUPER_ADMIN | rôle | — | global |
 
 ## 4. Constats détaillés
 
@@ -537,8 +545,9 @@ dédié sur les exports (ex. 5/h/admin). Effort : 1 j ; risque : faible.
 `routes/mysteryBox.js` (≈ l. 300-350) : route publique, e-mail **fourni par le client**, sans
 confirmation (pas de double opt-in), sans limiteur dédié (seul le plafond global de 300/15 min) et sans
 CAPTCHA. N'importe qui peut inscrire l'adresse d'un tiers, déclencher des envois vers cette adresse et
-polluer la liste d'attente. `POST /mystery-box/:slug/track` est également public et incrémente des
-compteurs (empoisonnement d'analytics).
+polluer la liste d'attente. `POST /mystery-box/:slug/track` est public et incrémente des compteurs
+(empoisonnement d'analytics) ; depuis le 16 décembre 2026 il est limité à **30 requêtes/min/IP**
+(**429 `RATE_LIMITED`**, sans incrément du compteur), mais il n'est pas encore dédupliqué par session.
 
 **Correction** : e-mail de confirmation avec jeton avant inscription définitive, limiteur 5/h/IP + 3/h par
 adresse, CAPTCHA ou preuve de travail, et compteurs `track` dédupliqués par session signée. Effort : 1 j ;

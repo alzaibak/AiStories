@@ -18,6 +18,9 @@ Legend: **R** reader token, **A** admin token, **P** public, **W** Stripe signat
 | GET | `/api/v1/books/:slug` | P | published only | slug | global |
 | POST | `/api/v1/books/:slug/download-token` | R | active entitlement for that book; quota | slug | downloads 30/min |
 | GET | `/api/v1/downloads/:token` | token | one-time hashed token, owner entitlement, expiry, quota, visible book (not archived, published) | token | downloads 30/min |
+| GET | `/api/v1/stories/:id/reviews` | P | approved reviews only; author reduced to initials (`A.B.` or `Lecteur`), no user id/full name/email | integer id | global |
+| GET | `/api/v1/books/:id/reviews` | P | approved reviews only; author reduced to initials (`A.B.` or `Lecteur`), no user id/full name/email | integer id | global |
+| POST | `/api/v1/mystery-box/:slug/track` | P | public `view`/`header_click` counter only | strict `event` | 30/min |
 | GET | `/api/v1/cart` | R | own cart | — | cart 60/min |
 | POST | `/api/v1/cart/items` | R | own cart; ebook ownership/stock rules | strict `bookId`, `quantity` | cart 60/min |
 | PATCH | `/api/v1/cart/items/:bookId` | R | own cart; ebook quantity 1; stock | strict `quantity` | cart 60/min |
@@ -40,6 +43,7 @@ Legend: **R** reader token, **A** admin token, **P** public, **W** Stripe signat
 | POST | `/api/v1/admin/store-orders/:id/sync` | A | Stripe reconciliation, audit | integer id | global |
 | PATCH | `/api/v1/admin/store-orders/:id/fulfillment` | A | paid/fulfilled only; no backwards state | strict `fulfillmentStatus`, `trackingNumber` | global |
 | GET | `/api/v1/admin/payments/health` | A | configuration/status only | — | global |
+| GET | `/api/v1/health/backup` | A | ADMIN/SUPER_ADMIN only; fresh backup status (`Cache-Control: private, no-store`); 401 without token, 403 for other roles | — | global |
 | POST | `/api/v1/admin/entitlements/:id/reset-downloads` | A | audit-logged counter reset | integer id | global |
 | POST | `/api/v1/admin/entitlements/:id/revoke` | A | reason required; audit-logged | integer id, `reason` | global |
 | POST | `/api/v1/admin/money/donation-campaigns` | A | create campaign; whitelisted fields | campaign schema | global |

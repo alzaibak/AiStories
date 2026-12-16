@@ -26,9 +26,11 @@ Contrôle, sans lire le journal :
 
 ```
 npm run db:backup:status            code 0 / 1 / 2
-GET /api/v1/health/backup           200 / 503
+GET /api/v1/health/backup           200 / 503 (session ADMIN/SUPER_ADMIN ; 401/403 sinon)
 schtasks /Query /TN "AI stories - copie des bases" /FO LIST
 ```
+
+`GET /api/v1/health/backup` exige une session `ADMIN` ou `SUPER_ADMIN` (`authenticate` + `allowRoles`) : **401** sans jeton, **403** pour les autres rôles. La réponse est envoyée avec `Cache-Control: private, no-store` ; `GET /api/v1/health` reste public.
 
 ## 2. Dossiers et fichiers
 
@@ -66,7 +68,7 @@ Chaque suppression laisse une version cachée chez B2 ; `rclone cleanup` les eff
 | `deploy/windows/backup-task.cmd` | lanceur de la tâche SYSTEM (chemins absolus) |
 | `deploy/windows/install-backup-task.cmd` | enregistre la tâche, à lancer en administrateur |
 | `backend/services/backupHealth.js` | lit le statut pour l'API |
-| `backend/index.js` | route `GET /api/v1/health/backup` |
+| `backend/index.js` | route `GET /api/v1/health/backup`, réservée à `ADMIN`/`SUPER_ADMIN` (`Cache-Control: private, no-store`) |
 | `docs/sauvegardes.md` | procédures : B2, chiffrement, restauration, alerte |
 | `docs/archivage.md` | cette carte |
 
@@ -123,4 +125,6 @@ Mesure sur ce projet : 108 entrées, 4,8 Mo.
 | `db:backup:status` code `0` | copie récente et réussie |
 | `db:backup:status` code `1` | échec, ou aucune copie depuis plus de 26 h |
 | `db:backup:status` code `2` | aucun statut : la tâche n'a jamais tourné |
-| `GET /api/v1/health/backup` `503` | `failed`, `stale`, `missing` ou `unreadable` |
+| `GET /api/v1/health/backup` `200` | copie récente et réussie (session `ADMIN`/`SUPER_ADMIN`) |
+| `GET /api/v1/health/backup` `503` | `failed`, `stale`, `missing` ou `unreadable` (session `ADMIN`/`SUPER_ADMIN`) |
+| `GET /api/v1/health/backup` `401` / `403` | sans session / rôle non administrateur (`READER`, `EDITOR`) |
