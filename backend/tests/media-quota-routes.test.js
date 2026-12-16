@@ -88,7 +88,7 @@ test.before(async () => {
 
   User.findByPk = async () => EDITOR;
   token = jwt.sign(
-    { id: EDITOR.id, role: EDITOR.role, status: EDITOR.status, tokenVersion: 0, aud: 'admin' },
+    { id: EDITOR.id, role: EDITOR.role, status: EDITOR.status, tokenVersion: 0, aud: 'admin', jti: 'media-quota-routes' },
     process.env.JWT_SECRET_KEY
   );
 

@@ -90,7 +90,7 @@ test('an admin can publish their own draft story without a second reviewer', asy
     else process.env.JWT_SECRET_KEY = previousSecret;
   });
 
-  const token = jwt.sign({ id: 8, role: 'ADMIN', status: 'ACTIVE', aud: 'admin', tokenVersion: 0 }, process.env.JWT_SECRET_KEY);
+  const token = jwt.sign({ id: 8, role: 'ADMIN', status: 'ACTIVE', aud: 'admin', tokenVersion: 0, jti: `self-publish-${Math.random()}` }, process.env.JWT_SECRET_KEY);
   const response = await fetch(`http://127.0.0.1:${server.address().port}/api/v1/admin/content/stories/5/publish`, {
     method: 'POST',
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'accept-language': 'fr' },
@@ -135,7 +135,7 @@ test('an admin can approve their own draft video without a second reviewer', asy
     else process.env.JWT_SECRET_KEY = previousSecret;
   });
 
-  const token = jwt.sign({ id: 8, role: 'ADMIN', status: 'ACTIVE', aud: 'admin', tokenVersion: 0 }, process.env.JWT_SECRET_KEY);
+  const token = jwt.sign({ id: 8, role: 'ADMIN', status: 'ACTIVE', aud: 'admin', tokenVersion: 0, jti: `self-publish-${Math.random()}` }, process.env.JWT_SECRET_KEY);
   const response = await fetch(`http://127.0.0.1:${server.address().port}/api/v1/admin/content/videos/9/review`, {
     method: 'POST',
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'accept-language': 'fr' },

@@ -35,7 +35,7 @@ function readerToken(id = 7) {
     isAdmin: false,
     aud: 'client',
     tokenVersion: 0,
-    jti: 'cache-headers-test'
+    jti: `cache-headers-test-${id}`
   }, TEST_SECRET);
 }
 

@@ -44,6 +44,10 @@ async function authenticate(req, res, next) {
       return res.status(401).json({ message: 'Authentification requise.' });
     }
     const claims = jwt.verify(credentials.token, process.env.JWT_SECRET_KEY);
+    // Une session sans identifiant ne peut pas être révoquée individuellement.
+    if (typeof claims?.jti !== 'string' || !claims.jti.trim()) {
+      return res.status(401).json({ message: 'Jeton invalide ou expiré.' });
+    }
     const user = await User.findByPk(claims.id);
     if (!user || user.status !== 'ACTIVE' || claims.status !== user.status || !user.emailVerifiedAt ||
       claims.role !== user.role || (claims.tokenVersion || 0) !== (user.tokenVersion || 0) ||

@@ -64,7 +64,7 @@ test('local-download and sample-download consume the quota and reject a second a
   });
 
   const token = jwt.sign(
-    { id: 42, role: 'READER', status: 'ACTIVE', tokenVersion: 0 },
+    { id: 42, role: 'READER', status: 'ACTIVE', tokenVersion: 0, jti: 'download-quota-routes' },
     process.env.JWT_SECRET_KEY
   );
   const baseUrl = `http://127.0.0.1:${server.address().port}/api/v1/books`;

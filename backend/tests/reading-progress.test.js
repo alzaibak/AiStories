@@ -106,7 +106,7 @@ test('reading progress follows the reading order and returns no next part when c
   });
 
   const token = jwt.sign(
-    { id: 42, role: 'READER', status: 'ACTIVE', tokenVersion: 0 },
+    { id: 42, role: 'READER', status: 'ACTIVE', tokenVersion: 0, jti: 'reading-progress' },
     process.env.JWT_SECRET_KEY
   );
   const response = await fetch(`http://127.0.0.1:${server.address().port}/api/v1/reading-progress`, {

@@ -164,6 +164,7 @@ async function boot(label = 'suite') {
       status: 'ACTIVE',
       aud: ['ADMIN', 'SUPER_ADMIN', 'EDITOR', 'REVIEWER'].includes(user.role) ? 'admin' : 'client',
       tokenVersion: user.tokenVersion || 0,
+      jti: `attack-${user.id}-${Math.random().toString(36).slice(2)}`,
       ...overrides
     }, secret, { expiresIn: '1h' });
   }

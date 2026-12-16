@@ -45,6 +45,7 @@ function token(overrides = {}) {
     status: 'ACTIVE',
     aud: 'client',
     tokenVersion: 0,
+    jti: `write-route-guards-${Math.random().toString(36).slice(2)}`,
     ...overrides
   }, SECRET);
 }

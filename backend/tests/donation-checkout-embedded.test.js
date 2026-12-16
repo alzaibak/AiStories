@@ -134,7 +134,8 @@ const readerToken = jwt.sign({
   id: READER_ID,
   status: 'ACTIVE',
   role: 'READER',
-  tokenVersion: 0
+  tokenVersion: 0,
+  jti: 'donation-checkout-embedded-reader'
 }, JWT_SECRET);
 let base;
 

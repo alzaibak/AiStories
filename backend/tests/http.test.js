@@ -142,7 +142,7 @@ test('la route publique de changement de mot de passe est montée et refuse les 
     else process.env.JWT_SECRET_KEY = previousSecret;
   });
 
-  const token = jwt.sign({ id: 8, role: 'ADMIN', status: 'ACTIVE', tokenVersion: 0 }, process.env.JWT_SECRET_KEY);
+  const token = jwt.sign({ id: 8, role: 'ADMIN', status: 'ACTIVE', tokenVersion: 0, jti: 'http-test-admin' }, process.env.JWT_SECRET_KEY);
   const response = await fetch(`${apiUrl}/api/v1/auth/password/change`, {
     method: 'POST',
     headers: {

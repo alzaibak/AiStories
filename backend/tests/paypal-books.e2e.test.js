@@ -607,6 +607,7 @@ test('PayPal books: order, capture on return, signed webhook, mismatch and refun
       status: user.status,
       role: user.role,
       tokenVersion: 0,
+      jti: `paypal-books-${user.id}-${audience || 'client'}`,
       ...(audience ? { aud: audience } : {})
     }, JWT_SECRET);
     return { Authorization: `Bearer ${token}` };

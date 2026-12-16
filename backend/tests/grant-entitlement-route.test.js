@@ -86,7 +86,8 @@ const adminToken = jwt.sign({
   status: 'ACTIVE',
   role: 'SUPER_ADMIN',
   tokenVersion: 0,
-  aud: 'admin'
+  aud: 'admin',
+  jti: 'grant-entitlement-route-admin'
 }, JWT_SECRET);
 let base;
 

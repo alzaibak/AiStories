@@ -73,7 +73,7 @@ test.before(async () => {
   });
   baseUrl = `http://127.0.0.1:${localServer.address().port}/api/v1/books`;
   token = jwt.sign(
-    { id: 42, role: 'READER', status: 'ACTIVE', tokenVersion: 0 },
+    { id: 42, role: 'READER', status: 'ACTIVE', tokenVersion: 0, jti: 'download-release-rejection' },
     process.env.JWT_SECRET_KEY
   );
 });

@@ -132,7 +132,7 @@ test('mystery-box checkout keeps the server price and releases failed reservatio
   });
 
   const token = jwt.sign(
-    { id: 42, role: 'READER', status: 'ACTIVE', tokenVersion: 0 },
+    { id: 42, role: 'READER', status: 'ACTIVE', tokenVersion: 0, jti: 'mystery-box-checkout-route' },
     process.env.JWT_SECRET_KEY
   );
   const url = `http://127.0.0.1:${server.address().port}/api/v1/mystery-box/ramadan-box/checkout`;

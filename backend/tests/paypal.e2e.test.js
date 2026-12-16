@@ -453,6 +453,7 @@ test('PayPal donations: order, capture, signed webhook, mismatch and refund', as
       status: user.status,
       role: user.role,
       tokenVersion: 0,
+      jti: `paypal-${user.id}-${audience || 'client'}`,
       ...(audience ? { aud: audience } : {})
     }, JWT_SECRET);
     return { Authorization: `Bearer ${token}` };

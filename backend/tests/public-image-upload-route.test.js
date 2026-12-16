@@ -53,7 +53,7 @@ test('l’envoi admin range l’image sous covers/<entité>/<id>/', async (conte
   });
 
   const token = jwt.sign(
-    { id: admin.id, role: 'ADMIN', status: 'ACTIVE', aud: 'admin', tokenVersion: 0 },
+    { id: admin.id, role: 'ADMIN', status: 'ACTIVE', aud: 'admin', tokenVersion: 0, jti: 'public-image-upload-admin' },
     process.env.JWT_SECRET_KEY
   );
   const png = await sharp({
@@ -102,7 +102,7 @@ test('sans identifiant, l’envoi garde le rangement à plat', async (context) =
   });
 
   const token = jwt.sign(
-    { id: admin.id, role: 'ADMIN', status: 'ACTIVE', aud: 'admin', tokenVersion: 0 },
+    { id: admin.id, role: 'ADMIN', status: 'ACTIVE', aud: 'admin', tokenVersion: 0, jti: 'public-image-upload-admin' },
     process.env.JWT_SECRET_KEY
   );
   const png = await sharp({

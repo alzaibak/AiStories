@@ -45,7 +45,7 @@ test.before(async () => {
   originals.mediaFindByPk = MediaAsset.findByPk;
   User.findByPk = async () => EDITOR;
   token = jwt.sign(
-    { id: EDITOR.id, role: EDITOR.role, status: EDITOR.status, tokenVersion: 0 },
+    { id: EDITOR.id, role: EDITOR.role, status: EDITOR.status, tokenVersion: 0, jti: 'media-content-disposition' },
     process.env.JWT_SECRET_KEY
   );
   MediaAsset.findByPk = async (id) => ({
