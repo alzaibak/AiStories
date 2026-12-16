@@ -108,12 +108,61 @@ test('une requête sans Origin ne reçoit jamais Access-Control-Allow-Origin: *'
   assert.equal(response.headers.get('access-control-allow-origin'), null);
 });
 
+function cspFromHeaders(file) {
+  const content = fs.readFileSync(path.join(__dirname, '..', '..', 'public', file), 'utf8');
+  const match = content.match(/^\s*Content-Security-Policy:\s*(.+)$/m);
+  assert.ok(match, `${file} doit contenir une Content-Security-Policy appliquée`);
+  return match[1];
+}
+
+function directive(policy, name) {
+  const entry = policy.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${name} `));
+  assert.ok(entry, `directive ${name} absente`);
+  return entry.slice(name.length).trim().split(/\s+/);
+}
+
 test('les en-têtes statiques appliquent la CSP au lieu de la laisser en Report-Only', () => {
   for (const file of ['_headers', '_headers.admin']) {
     const content = fs.readFileSync(path.join(__dirname, '..', '..', 'public', file), 'utf8');
     assert.match(content, /^\s*Content-Security-Policy:/m, `${file} doit appliquer la CSP`);
     assert.doesNotMatch(content, /Content-Security-Policy-Report-Only:/, `${file} ne doit plus être en Report-Only`);
   }
+});
+
+test('la CSP publique autorise les ressources légitimes sans ouvrir les scripts', () => {
+  const policy = cspFromHeaders('_headers');
+  for (const source of ['https://js.stripe.com', 'https://*.js.stripe.com', 'https://checkout.stripe.com']) {
+    assert.ok(directive(policy, 'script-src').includes(source), `script-src doit autoriser ${source}`);
+  }
+  for (const source of [
+    'https://www.youtube-nocookie.com',
+    'https://player.vimeo.com',
+    'https://js.stripe.com',
+    'https://hooks.stripe.com',
+    'https://checkout.stripe.com'
+  ]) {
+    assert.ok(directive(policy, 'frame-src').includes(source), `frame-src doit autoriser ${source}`);
+  }
+  for (const source of ['https://api.dipahnt.fr', 'https://api.stripe.com', 'https://checkout.stripe.com']) {
+    assert.ok(directive(policy, 'connect-src').includes(source), `connect-src doit autoriser ${source}`);
+  }
+  for (const source of ['https://api.dipahnt.fr', 'https:']) {
+    assert.ok(directive(policy, 'img-src').includes(source), `img-src doit autoriser ${source}`);
+  }
+  for (const source of ['https://api.dipahnt.fr', 'https:']) {
+    assert.ok(directive(policy, 'media-src').includes(source), `media-src doit autoriser ${source}`);
+  }
+  assert.deepEqual(directive(policy, 'script-src-attr'), ["'none'"]);
+  assert.deepEqual(directive(policy, 'object-src'), ["'none'"]);
+});
+
+test('la CSP admin autorise les images externes sans scripts ni cadres tiers', () => {
+  const policy = cspFromHeaders('_headers.admin');
+  assert.deepEqual(directive(policy, 'script-src'), ["'self'"]);
+  assert.ok(directive(policy, 'img-src').includes('https:'), 'img-src doit autoriser les couvertures externes');
+  assert.ok(directive(policy, 'media-src').includes('https://api.dipahnt.fr'));
+  assert.equal(policy.includes('stripe.com'), false, 'l’admin ne charge pas Stripe');
+  assert.deepEqual(directive(policy, 'script-src-attr'), ["'none'"]);
 });
 
 test('les origines de développement ne sont pas autorisées en production', () => {

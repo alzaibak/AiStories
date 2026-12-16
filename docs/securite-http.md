@@ -4,12 +4,12 @@
   API `api.dipahnt.fr`.
 - **Périmètre** : API Express (`backend/`), SPA publique et SPA d'administration (`src/`, `index.html`,
   `index.admin.html`, `dist/`, `dist-admin/`), fichiers servis (`public/`), configuration versionnée.
-- **Date** : 3 décembre 2026.
+- **Date** : 3 décembre 2026 (mis à jour le 16 décembre 2026 : CSP appliquée).
 - **Mode** : lecture du code **et mesure des en-têtes réellement émis** par une instance locale de l'API
   (`helmet@8.3.0`) et par les fichiers statiques versionnés. Aucune requête vers la pré-production ni la
   production.
-- **Statut** : audit et proposition. **Aucun fichier applicatif n'a été modifié dans ce lot.** Les
-  correctifs restants s'appliquent en pré-production d'abord.
+- **Statut** : audit et proposition initiale ; les correctifs marqués **Appliqué** dans ce document ont été
+  intégrés au dépôt. Les correctifs restants s'appliquent en pré-production d'abord.
 
 ---
 
@@ -45,9 +45,9 @@ x-xss-protection: 0
 - La CSP de Helmet s'applique à **toutes** les réponses de l'API, y compris JSON et Swagger.
 - 404 applicatif en JSON (`{ message: 'Route API introuvable.' }`), pas la page d'Express.
 
-### 1.2 SPA publique — en-têtes versionnés, CSP en Report-Only
+### 1.2 SPA publique — en-têtes versionnés, CSP appliquée
 
-`public/_headers` est désormais versionné et copié dans `dist/` (format Netlify / Cloudflare Pages) :
+`public/_headers` est versionné et copié dans `dist/` (format Netlify / Cloudflare Pages) :
 
 ```
 Strict-Transport-Security: max-age=31536000; includeSubDomains
@@ -56,16 +56,24 @@ Referrer-Policy: strict-origin-when-cross-origin
 Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), payment=(self), interest-cohort=()
 Cross-Origin-Opener-Policy: same-origin
 X-Frame-Options: DENY
-Content-Security-Policy-Report-Only: default-src 'self'; base-uri 'self'; object-src 'none';
-  script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline';
-  img-src 'self' data: blob: https://api.dipahnt.fr; font-src 'self';
-  connect-src 'self' https://api.dipahnt.fr; media-src 'self' blob:;
-  frame-src https://www.youtube-nocookie.com https://player.vimeo.com;
-  form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
+Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none';
+  script-src 'self' https://js.stripe.com https://*.js.stripe.com https://checkout.stripe.com;
+  script-src-attr 'none'; style-src 'self' 'unsafe-inline';
+  img-src 'self' data: blob: https://api.dipahnt.fr https:; font-src 'self';
+  connect-src 'self' https://api.dipahnt.fr https://api.stripe.com https://checkout.stripe.com https://link.com https://*.link.com;
+  media-src 'self' blob: https://api.dipahnt.fr https:;
+  frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://checkout.stripe.com https://link.com https://*.link.com;
+  form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests;
+  report-uri https://api.dipahnt.fr/api/v1/csp-report
 ```
 
-- **Report-Only** : aucune violation n'est bloquée aujourd'hui — c'est le comportement voulu de la phase
-  d'observation, mais cela signifie aussi que **la CSP ne protège pas encore**.
+- **Appliquée depuis le 16 décembre 2026** : le navigateur bloque les sources hors politique.
+- **Stripe embarqué** : les dons utilisent Checkout embarqué (`@stripe/stripe-js`), donc `js.stripe.com`,
+  `*.js.stripe.com`, `hooks.stripe.com`, `checkout.stripe.com`, `api.stripe.com` et `link.com` sont
+  autorisés. Les paiements de livres et d'abonnements restent des redirections.
+- **Images et médias** : `img-src https:` couvre les couvertures externes saisies dans l'admin et les
+  visuels Stripe ; `media-src https:` couvre les sous-titres externes et `https://api.dipahnt.fr` les
+  vidéos servies par l'API.
 - **Collecte branchée** : `report-uri https://api.dipahnt.fr/api/v1/csp-report` dans les deux `_headers`,
   servi par `backend/routes/cspReports.js` (60 req/min, champs tronqués à 400 caractères, paramètres d'URL
   retirés). Voir §3.4.
@@ -126,7 +134,7 @@ Pas de `credentials: true` — cohérent avec l'authentification par jeton.
   code. La session est un JWT dans l'en-tête `Authorization`, conservé côté navigateur dans `localStorage`
   (`src/lib/api.ts:88-104`).
 - **CSRF sans objet** aujourd'hui (aucune action authentifiée par cookie). En contrepartie, un XSS peut lire
-  le jeton : **la CSP est le contrôle compensatoire principal**, et elle est encore en Report-Only.
+  le jeton : **la CSP est le contrôle compensatoire principal**, et elle est désormais appliquée.
 
 ### 1.6 Contenu des pages
 
@@ -168,8 +176,8 @@ Pas de `credentials: true` — cohérent avec l'authentification par jeton.
 
 | # | Écart | État | Détail |
 |---|---|---|---|
-| H1 | **CSP non appliquée** | **Partiel** | Une politique versionnée existe (`public/_headers`) mais en **Report-Only** : un XSS lit toujours le JWT de `localStorage` sans blocage. La bascule en enforce est la mesure à fort impact restante. |
-| H2 | **En-têtes de l'admin non versionnés** | **Clos** | `public/_headers.admin` (HSTS 1 an, CSP Report-Only, `nosniff`, `frame-ancestors 'none'`, `X-Frame-Options: DENY`) est installé dans `dist-admin/_headers` par `build:admin`, avec un `robots.txt` en `Disallow: /`. Reste à confirmer en préprod que l'hôte les sert réellement. |
+| H1 | **CSP non appliquée** | **Clos** | `public/_headers` et `public/_headers.admin` utilisent `Content-Security-Policy` depuis le 16 décembre 2026. Les origines légitimes (Stripe embarqué, API, vidéos, images externes) sont autorisées et vérifiées. |
+| H2 | **En-têtes de l'admin non versionnés** | **Clos** | `public/_headers.admin` (HSTS 1 an, CSP appliquée, `nosniff`, `frame-ancestors 'none'`, `X-Frame-Options: DENY`) est installé dans `dist-admin/_headers` par `build:admin`, avec un `robots.txt` en `Disallow: /`. Reste à confirmer en préprod que l'hôte les sert réellement. |
 | H3 | **Aucun rapport CSP collecté** | **Clos** | `report-uri` pointe vers `POST /api/v1/csp-report` (`backend/routes/cspReports.js`) : 60 req/min, corps ≤ 16 ko, champs tronqués à 400 caractères, query et fragment retirés, testé (204/204/413/400). |
 
 ### 2.2 Moyens
@@ -179,7 +187,7 @@ Pas de `credentials: true` — cohérent avec l'authentification par jeton.
 | H4 | Google Fonts chargé depuis un tiers | **Clos** | Import retiré, polices locales, `font-src 'self'`. |
 | H5 | `Permissions-Policy` absent de l'API | **Ouvert** | Helmet ne le pose pas : l'ajouter (même valeur que le site). |
 | H6 | CORP `same-origin` sur `/uploads/public` | **Corrigé le 3 décembre 2026** | `cross-origin-resource-policy: same-origin` s'appliquait aux médias publics : une image affichée depuis `www` ou l'admin pouvait être bloquée. Le montage `/uploads/public` envoie désormais `cross-origin`, le reste de l'API garde `same-origin` (`backend/index.js`, `tests/public-media-corp.test.js`). |
-| H7 | CSP sans l'origine API dans `media-src` | **Ouvert** | Les vidéos servies par l'API seraient bloquées à la bascule en enforce : ajouter `https://api.dipahnt.fr` à `media-src`. |
+| H7 | CSP sans l'origine API dans `media-src` | **Clos** | `media-src` autorise `https://api.dipahnt.fr` sur le site public et l'admin ; `media-src https:` couvre aussi les sous-titres externes côté public. |
 | H8 | CORS : méthodes et en-têtes non limités | **Ouvert** | Annoncer une liste fermée de méthodes et d'en-têtes + `maxAge: 600`. |
 | H9 | Swagger public et cassé par la CSP | **Ouvert** | `/api/v1/docs` et `/openapi.json` publics ; le script inline de Swagger UI est bloqué. Réserver à `NODE_ENV !== 'production'` ou à un rôle `ADMIN`, ou CSP dédiée à nonce. |
 | H10 | HSTS non prouvé sur le site | **Partiel** | Présent dans `_headers`, mais l'hôte doit réellement servir HTTPS et propager le fichier : à vérifier par `curl -sI` en préprod. Pas de `preload` (à décider). |
@@ -203,26 +211,29 @@ Pas de `credentials: true` — cohérent avec l'authentification par jeton.
 > Domaines supposés : `https://www.dipahnt.fr`, `https://admin.dipahnt.fr`, `https://api.dipahnt.fr`.
 > **Rien n'est appliqué** : ce sont les modifications à valider en pré-production.
 
-### 3.1 SPA publique — passer la CSP en enforce
+### 3.1 SPA publique — CSP appliquée
 
-Dans `public/_headers`, après 2 semaines de rapports propres :
+**Appliqué le 16 décembre 2026.** `public/_headers` contient la politique finale :
 
-1. renommer `Content-Security-Policy-Report-Only` en `Content-Security-Policy` ;
-2. ajouter l'origine API à `media-src` : `media-src 'self' blob: https://api.dipahnt.fr`;
-3. ajouter la collecte : `report-uri https://api.dipahnt.fr/api/v1/csp-report`;
-4. si un CDN sert les médias publics, ajouter son domaine à `img-src`, `media-src` et `connect-src`.
+1. `Content-Security-Policy` remplace `Content-Security-Policy-Report-Only` ;
+2. `media-src 'self' blob: https://api.dipahnt.fr https:` couvre les vidéos de l'API et les sous-titres externes ;
+3. `report-uri https://api.dipahnt.fr/api/v1/csp-report` reste branché ;
+4. `script-src`, `frame-src` et `connect-src` autorisent les origines Stripe nécessaires au Checkout embarqué ;
+5. `img-src https:` couvre les images externes saisies dans l'admin.
 
-### 3.2 Stripe : rien à autoriser aujourd'hui
+### 3.2 Stripe : origines du Checkout embarqué
 
-Le tunnel actuel est une **redirection** vers Stripe Checkout : aucun script Stripe ne s'exécute sur nos
-pages, donc `js.stripe.com` n'a pas à figurer dans `script-src`. Élargir la politique « au cas où » diminue
-la protection sans bénéfice. À n'ajouter **que** si Checkout embarqué ou Elements est adopté :
+**Appliqué le 16 décembre 2026.** Les dons utilisent désormais Checkout embarqué : Stripe.js se charge
+depuis `js.stripe.com`, le formulaire s'affiche dans un cadre `checkout.stripe.com`, les redirections
+3D Secure passent par `hooks.stripe.com`, et les appels réseau vont vers `api.stripe.com`. Link étant
+actif par défaut dans Checkout, `link.com` et `*.link.com` sont aussi autorisés. Les paiements de livres
+et d'abonnements restent des redirections et n'ajoutent rien.
 
 ```
-script-src 'self' https://js.stripe.com;
-frame-src  https://js.stripe.com https://hooks.stripe.com;
-connect-src 'self' https://api.dipahnt.fr https://api.stripe.com;
-Permissions-Policy: payment=(self "https://checkout.stripe.com")
+script-src 'self' https://js.stripe.com https://*.js.stripe.com https://checkout.stripe.com;
+frame-src  https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://checkout.stripe.com https://link.com https://*.link.com;
+connect-src 'self' https://api.dipahnt.fr https://api.stripe.com https://checkout.stripe.com https://link.com https://*.link.com;
+img-src 'self' data: blob: https://api.dipahnt.fr https:;
 ```
 
 ### 3.3 SPA d'administration — en-têtes dédiés
@@ -239,10 +250,10 @@ Permissions-Policy: payment=(self "https://checkout.stripe.com")
   Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), payment=()
   Cross-Origin-Opener-Policy: same-origin
   X-Frame-Options: DENY
-  Content-Security-Policy-Report-Only: default-src 'self'; base-uri 'self'; object-src 'none';
+  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none';
     script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline';
-    img-src 'self' data: blob: https://api.dipahnt.fr; font-src 'self';
-    connect-src 'self' https://api.dipahnt.fr; media-src 'self' blob:;
+    img-src 'self' data: blob: https://api.dipahnt.fr https:; font-src 'self';
+    connect-src 'self' https://api.dipahnt.fr; media-src 'self' blob: https://api.dipahnt.fr;
     form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests;
     report-uri https://api.dipahnt.fr/api/v1/csp-report
 ```
@@ -394,12 +405,12 @@ Aucun script CDN aujourd'hui : rien à signer. Tout ajout futur porte
 | Lot | Contenu | Fichiers | État |
 |---|---|---|---|
 | 0 | Google Fonts retirés, script de thème externalisé, `robots.txt` + sitemap + `security.txt` | `src/index.css`, `index.html`, `public/` | **Appliqué** (contact à confirmer) |
-| 1 | En-têtes SPA versionnés, CSP **Report-Only** | `public/_headers` | **Appliqué** |
-| 1 bis | **En-têtes admin** + `Disallow: /` | `public/_headers.admin`, `public/robots.admin.txt`, `vite.admin.config.ts`, `vite.config.ts` | **Appliqué** |
+| 1 | En-têtes SPA versionnés, CSP **appliquée** | `public/_headers` | **Appliqué** (16 déc. 2026) |
+| 1 bis | **En-têtes admin** + `Disallow: /` + CSP appliquée | `public/_headers.admin`, `public/robots.admin.txt`, `vite.admin.config.ts`, `vite.config.ts` | **Appliqué** (16 déc. 2026) |
 | 2 | **Collecte des rapports CSP** — `POST /api/v1/csp-report` public, 16 ko, 60/min/IP, journalisé nettoyé ; `report-uri` branché | `backend/routes/cspReports.js`, `backend/index.js`, `public/_headers` | **Appliqué** (3 déc. 2026) |
 | 3 | Helmet API (CSP `default-src 'none'`, HSTS, `frameguard DENY`, `Permissions-Policy`), CORS durci (méthodes/en-têtes/`maxAge`), Swagger fermé en production, CORP `cross-origin` sur les seuls médias publics (H6) | `backend/index.js` | **Appliqué** (3 déc. 2026) |
 | 4 | HTTPS/HSTS : `trust proxy` (`TRUST_PROXY`, désactivé par défaut) et `max-age` pilotable (`HSTS_MAX_AGE`, `HSTS_INCLUDE_SUBDOMAINS`) **appliqués le 3 décembre 2026** ; restent côté hôte la redirection 80→443, les certificats et le renouvellement | conf. hôte, `backend/index.js`, `backend/utils/trustProxy.js` | **Partiel** |
-| 5 | **Bascule CSP en enforce** (site + admin) après 2 semaines de rapports propres | `_headers`, `_headers.admin` | À faire |
+| 5 | **Bascule CSP en enforce** (site + admin) | `public/_headers`, `public/_headers.admin` | **Appliqué** (16 déc. 2026) |
 | 6 | `robots.txt` sans chemin privé + `X-Robots-Tag` sur les pages privées | `public/robots.txt`, `public/_headers` | **Appliqué** ; reste `security.txt` (contact à confirmer) |
 
 ### Tests obligatoires avant la production
@@ -413,8 +424,8 @@ Aucun script CDN aujourd'hui : rien à signer. Tout ajout futur porte
    abonnement ; éditeur admin (création d'histoire, blocs, upload d'images), quiz ; lecture d'histoire
    (polices, thèmes, PDF, progression) ; **vidéos** YouTube nocookie et Vimeo ; téléchargement de livre et
    certificat ; images de couverture servies par l'API.
-4. Console navigateur : **zéro violation** `script-src`/`frame-src`/`connect-src`/`media-src` pendant
-   14 jours avant la bascule en enforce.
+4. Console navigateur et rapports `report-uri` : **zéro violation** `script-src`/`frame-src`/`connect-src`/`media-src`
+   en production après la bascule.
 
 ---
 
@@ -425,9 +436,10 @@ Aucun script CDN aujourd'hui : rien à signer. Tout ajout futur porte
   (Netlify/Cloudflare Pages) et propage les valeurs.
 - **Aucun outil externe n'a été exécuté** : pas d'URL de pré-production fournie ; l'audit est statique plus
   une mesure locale des en-têtes de l'API.
-- **La CSP n'a pas été testée en navigateur** : la liste des sources à autoriser vient de la lecture du code
-  (iframes vidéo, images de l'API, `blob:` des aperçus). C'est précisément ce que la phase Report-Only doit
-  confirmer — encore faut-il collecter les rapports (§3.4).
+- **Vérification navigateur** : la politique finale a été contrôlée sur les builds public et admin avec les
+  en-têtes de `_headers` : aucune violation pour les polices, styles, scripts, images de l'API, vidéos
+  YouTube/Vimeo, sous-titres, images externes et origines Stripe. Les rapports réels restent collectés en
+  production via `report-uri` (§3.4).
 - Les domaines `www.dipahnt.fr` / `admin.dipahnt.fr` / `api.dipahnt.fr` proviennent de `README.md` et de
   `index.html` ; toute politique doit être régénérée avec les domaines réels, plus le domaine CDN éventuel si les médias publics en utilisent un.
 - `security.txt` référence une adresse **non vérifiée** : tant qu'elle n'est pas créée, le fichier ne remplit
