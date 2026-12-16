@@ -69,6 +69,20 @@ async function renderAt(path: string) {
   });
 }
 
+async function fillTitleAndSubmit(title: string) {
+  const titleInput = container?.querySelector<HTMLInputElement>('input[data-field="translations.ar.title"]');
+  expect(titleInput).not.toBeNull();
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    setter?.call(titleInput, title);
+    titleInput?.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    container?.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
 beforeEach(() => {
   auth.role = 'ADMIN';
   apiMock.get.mockImplementation((path: string) => {
@@ -152,18 +166,7 @@ describe('accès à la création de livre', () => {
       return Promise.resolve({});
     });
     await renderAt('/fr/admin/shop/books/new');
-
-    const titleInput = container?.querySelector<HTMLInputElement>('input[data-field="translations.ar.title"]');
-    expect(titleInput).not.toBeNull();
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-      setter?.call(titleInput, 'Livre éditeur');
-      titleInput?.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    await act(async () => {
-      container?.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    await fillTitleAndSubmit('Livre éditeur');
 
     const createCall = apiMock.post.mock.calls.find(([path]) => path === '/admin/content/books');
     expect(createCall).toBeDefined();
@@ -173,5 +176,24 @@ describe('accès à la création de livre', () => {
     expect(createCall?.[1]).not.toHaveProperty('isPublished');
     expect(apiMock.uploadFile).not.toHaveBeenCalled();
     expect(container?.textContent).toContain('Livre existant');
+  });
+
+  it('ne tente aucun upload PDF ni aucune publication quand un éditeur soumet la création', async () => {
+    auth.role = 'EDITOR';
+    apiMock.post.mockImplementation((path: string) => {
+      if (path === '/admin/content/books') return Promise.resolve({ id: 100 });
+      return Promise.resolve({});
+    });
+    await renderAt('/fr/admin/shop/books/new');
+
+    const publishCheckbox = container?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(publishCheckbox?.disabled).toBe(true);
+    await fillTitleAndSubmit('Livre éditeur sans publication');
+
+    expect(apiMock.post.mock.calls.filter(([path]) => path === '/admin/content/books')).toHaveLength(1);
+    expect(apiMock.post.mock.calls.some(([path]) => String(path).includes('/publish'))).toBe(false);
+    expect(apiMock.post.mock.calls.some(([path]) => String(path).includes('/media'))).toBe(false);
+    expect(apiMock.uploadFile).not.toHaveBeenCalled();
+    expect(apiMock.patch).not.toHaveBeenCalled();
   });
 });
