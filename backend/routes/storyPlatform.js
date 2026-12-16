@@ -697,7 +697,14 @@ async function canAccessMedia(media, user) {
     : null;
   if (!accessible && media.bookId) {
     const book = await Book.findByPk(media.bookId);
-    accessible = Boolean(book && await canAccessBook({ userId: user?.id, role: user?.role, book }));
+    // Un média rattaché à un livre ne s'ouvre que si ce livre est réellement
+    // publié et non archivé : un droit de téléchargement ne doit pas survivre
+    // à la dépublication ou à l'archivage du livre.
+    accessible = Boolean(isPubliclyVisible(book) && await canAccessBook({
+      userId: user?.id,
+      role: user?.role,
+      book
+    }));
   } else if (!accessible && (media.storyId || media.partId)) {
     const part = media.partId ? await StoryPart.findByPk(media.partId) : null;
     const storyId = media.storyId || part?.storyId;
@@ -1916,12 +1923,23 @@ router.get('/certificates/:id/pdf', authenticate, async (req, res, next) => {
   }
 });
 
+function publicReviewAuthor(user) {
+  if (!user) return null;
+  const initials = [user.firstName, user.lastName]
+    .map((part) => String(part || '').trim())
+    .filter(Boolean)
+    .map((part) => part[0].toUpperCase());
+  // Les avis publics ne doivent exposer ni l'identifiant du lecteur ni son nom
+  // complet : on ne garde que des initiales, sous la forme attendue par l'interface.
+  return { name: initials.length ? `${initials.join('.')}.` : 'Lecteur' };
+}
+
 router.get('/stories/:id/reviews', async (req, res, next) => {
   try {
     const storyId = parseId(req.params.id, 'Histoire');
     const reviews = await StoryReview.findAll({
       where: { storyId, status: 'approved' },
-      include: [{ model: User, as: 'user', attributes: ['id', 'firstName', 'lastName'] }],
+      include: [{ model: User, as: 'user', attributes: ['firstName', 'lastName'] }],
       order: [['createdAt', 'DESC']],
       limit: 100
     });
@@ -1930,7 +1948,7 @@ router.get('/stories/:id/reviews', async (req, res, next) => {
       rating: review.rating,
       title: review.title,
       body: review.body,
-      user: review.user ? { id: review.user.id, name: `${review.user.firstName} ${review.user.lastName}`.trim() } : null,
+      user: publicReviewAuthor(review.user),
       createdAt: review.createdAt
     })));
   } catch (error) {
@@ -2010,7 +2028,7 @@ router.get('/books/:id/reviews', async (req, res, next) => {
     const bookId = parseId(req.params.id, 'Livre');
     const reviews = await StoryReview.findAll({
       where: { bookId, status: 'approved' },
-      include: [{ model: User, as: 'user', attributes: ['id', 'firstName', 'lastName'] }],
+      include: [{ model: User, as: 'user', attributes: ['firstName', 'lastName'] }],
       order: [['createdAt', 'DESC']],
       limit: 100
     });
@@ -2019,7 +2037,7 @@ router.get('/books/:id/reviews', async (req, res, next) => {
       rating: review.rating,
       title: review.title,
       body: review.body,
-      user: review.user ? { id: review.user.id, name: `${review.user.firstName} ${review.user.lastName}`.trim() } : null,
+      user: publicReviewAuthor(review.user),
       createdAt: review.createdAt
     })));
   } catch (error) {
@@ -2035,6 +2053,18 @@ router.post(
   async (req, res, next) => {
     try {
       const bookId = parseId(req.params.id, 'Livre');
+      // Le livre est vérifié avant toute écriture : un identifiant inconnu,
+      // brouillon ou archivé ne doit pas produire une erreur SQL ni recevoir d'avis.
+      const book = await Book.findOne({
+        where: {
+          id: bookId,
+          status: { [Op.ne]: 'archived' },
+          [Op.or]: [{ status: 'published' }, { isPublished: true }]
+        }
+      });
+      if (!book) {
+        return res.status(404).json({ message: 'Livre introuvable.' });
+      }
       const review = await createReviewOnce({
         where: { bookId, userId: req.user.id },
         values: {
@@ -2747,7 +2777,7 @@ router.get('/admin/content/requests', authenticate, allowRoles('ADMIN', 'SUPER_A
   }
 });
 
-router.patch('/admin/content/requests/:id', authenticate, allowRoles('ADMIN', 'SUPER_ADMIN', 'EDITOR'), async (req, res, next) => {
+router.patch('/admin/content/requests/:id', authenticate, allowRoles('ADMIN', 'SUPER_ADMIN', 'EDITOR'), validateBody(schemas.contentRequestUpdateSchema), async (req, res, next) => {
   try {
     const request = await StoryRequest.findByPk(parseId(req.params.id, 'Demande'));
     if (!request) return res.status(404).json({ message: 'Demande introuvable.' });
@@ -3216,6 +3246,15 @@ router.post('/admin/content/stories/:id/review', ...publishers, validateBody(sch
     const story = await Story.findByPk(parseId(req.params.id, 'Histoire'));
     if (!story || story.status !== 'in_review') {
       return res.status(404).json({ message: 'Histoire en attente de révision introuvable.' });
+    }
+    // Comme pour les quiz, un auteur ne peut pas approuver sa propre histoire :
+    // une seconde personne doit valider la publication.
+    if (req.body.decision === 'approved' && story.authorId != null &&
+      Number(story.authorId) === Number(req.user.id)) {
+      return res.status(403).json({
+        message: 'Vous ne pouvez pas approuver votre propre histoire.',
+        code: 'SELF_APPROVAL_FORBIDDEN'
+      });
     }
     const now = new Date();
     story.reviewedBy = req.user.id;

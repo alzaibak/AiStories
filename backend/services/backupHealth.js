@@ -31,7 +31,7 @@ function maxAgeHours() {
  * Résultat : { ok, reason, lastBackup, ageHours }.
  * `reason` vaut null, 'missing', 'unreadable', 'failed' ou 'stale'.
  * Aucun problème interne (chemins, messages rclone) n'est renvoyé : la route est
- * publique.
+ * réservée aux administrateurs.
  */
 function readBackupHealth(now = Date.now()) {
   const file = statusFile();

@@ -6,6 +6,8 @@ const jwt = require('jsonwebtoken');
 const { app } = require('../index');
 const {
   sequelize,
+  Book,
+  SecurityEvent,
   User,
   Story,
   StoryReview,
@@ -60,6 +62,29 @@ async function post(path, body, bearer) {
     body: JSON.stringify(body)
   });
   return { status: response.status, body: await response.json().catch(() => null) };
+}
+
+async function patch(path, body, bearer) {
+  const response = await fetch(`${baseUrl}${path}`, {
+    method: 'PATCH',
+    headers: {
+      'content-type': 'application/json',
+      ...(bearer ? { authorization: `Bearer ${bearer}` } : {})
+    },
+    body: JSON.stringify(body)
+  });
+  return { status: response.status, body: await response.json().catch(() => null) };
+}
+
+async function getJson(path, bearer) {
+  const response = await fetch(`${baseUrl}${path}`, {
+    headers: bearer ? { authorization: `Bearer ${bearer}` } : {}
+  });
+  return {
+    status: response.status,
+    body: await response.json().catch(() => null),
+    headers: response.headers
+  };
 }
 
 test.before(async () => {
@@ -246,4 +271,143 @@ test('un compte SUSPENDED ou PENDING est refusé sur les routes d’écriture le
   }
 
   assert.equal(writes, 0, 'aucune écriture ne doit avoir lieu avec un compte non actif');
+});
+
+test('une mise à jour de demande de contenu est validée avant écriture', async (context) => {
+  const originalFindUser = User.findByPk;
+  const originalFindRequest = StoryRequest.findByPk;
+  let lookups = 0;
+  let saves = 0;
+  const request = {
+    id: 3,
+    status: 'new',
+    adminNotes: null,
+    save: async () => { saves += 1; }
+  };
+  User.findByPk = async () => readerUser({ id: 7, role: 'ADMIN' });
+  StoryRequest.findByPk = async () => {
+    lookups += 1;
+    return request;
+  };
+  context.after(() => {
+    User.findByPk = originalFindUser;
+    StoryRequest.findByPk = originalFindRequest;
+  });
+
+  const adminToken = token({ id: 7, role: 'ADMIN', aud: 'admin' });
+  const invalidPayloads = [
+    { status: 'published' },
+    { status: 'accepted', userId: 1 },
+    {},
+    { adminNotes: 'x'.repeat(5001) }
+  ];
+  for (const payload of invalidPayloads) {
+    const rejected = await patch('/api/v1/admin/content/requests/3', payload, adminToken);
+    assert.equal(rejected.status, 422, JSON.stringify(rejected.body));
+    assert.equal(rejected.body.code, 'VALIDATION_FAILED');
+  }
+  assert.equal(lookups, 0, 'aucune requête ne doit être chargée pour un corps invalide');
+
+  const accepted = await patch('/api/v1/admin/content/requests/3', {
+    status: 'accepted',
+    adminNotes: '  Traité  '
+  }, adminToken);
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+  assert.equal(request.status, 'accepted');
+  assert.equal(request.adminNotes, 'Traité');
+  assert.equal(saves, 1);
+});
+
+test('un avis ne peut viser qu’un livre publié et existant', async (context) => {
+  const originalFindUser = User.findByPk;
+  const originalFindBook = Book.findOne;
+  const originalFindOne = StoryReview.findOne;
+  const originalCreate = StoryReview.create;
+  let created = 0;
+  User.findByPk = async () => readerUser();
+  StoryReview.findOne = async () => null;
+  StoryReview.create = async (values) => {
+    created += 1;
+    return { id: 77, ...values };
+  };
+  context.after(() => {
+    User.findByPk = originalFindUser;
+    Book.findOne = originalFindBook;
+    StoryReview.findOne = originalFindOne;
+    StoryReview.create = originalCreate;
+  });
+
+  Book.findOne = async () => null;
+  const missing = await post('/api/v1/books/999/reviews', { rating: 4, body: 'Très bien' }, token());
+  assert.equal(missing.status, 404);
+  assert.equal(created, 0, 'aucun avis ne doit être écrit pour un livre absent');
+
+  Book.findOne = async () => ({ id: 2, status: 'published', isPublished: true });
+  const accepted = await post('/api/v1/books/2/reviews', { rating: 4, body: 'Très bien' }, token());
+  assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
+  assert.equal(created, 1);
+});
+
+test('les avis publics masquent l’identité complète du lecteur', async (context) => {
+  const originalFindAll = StoryReview.findAll;
+  StoryReview.findAll = async () => [{
+    id: 10,
+    rating: 5,
+    title: 'Très bon',
+    body: 'Avis public',
+    createdAt: new Date('2026-01-01T00:00:00Z'),
+    user: { id: 9, firstName: 'Amina', lastName: 'Benali', email: 'amina@example.com' }
+  }];
+  context.after(() => { StoryReview.findAll = originalFindAll; });
+
+  for (const path of ['/api/v1/stories/1/reviews', '/api/v1/books/1/reviews']) {
+    const result = await getJson(path);
+    assert.equal(result.status, 200, path);
+    assert.equal(result.body.length, 1);
+    assert.deepEqual(result.body[0].user, { name: 'A.B.' }, path);
+    const serialized = JSON.stringify(result.body);
+    assert.equal(serialized.includes('Amina'), false, path);
+    assert.equal(serialized.includes('Benali'), false, path);
+    assert.equal(serialized.includes('amina@example.com'), false, path);
+    assert.equal(serialized.includes('"id":9'), false, path);
+  }
+});
+
+test('les security events valident from/to et le résumé n’est pas mis en cache', async (context) => {
+  const originalFindUser = User.findByPk;
+  const originalFindAndCountAll = SecurityEvent.findAndCountAll;
+  const originalCount = SecurityEvent.count;
+  let queries = 0;
+  let lastOptions = null;
+  User.findByPk = async () => readerUser({ id: 7, role: 'ADMIN' });
+  SecurityEvent.findAndCountAll = async (options) => {
+    queries += 1;
+    lastOptions = options;
+    return { rows: [], count: 0 };
+  };
+  SecurityEvent.count = async () => 0;
+  context.after(() => {
+    User.findByPk = originalFindUser;
+    SecurityEvent.findAndCountAll = originalFindAndCountAll;
+    SecurityEvent.count = originalCount;
+  });
+
+  const adminToken = token({ id: 7, role: 'ADMIN', aud: 'admin' });
+  for (const query of ['from=not-a-date', 'to=2026-02-31', 'from=2026-02-02&to=2026-02-01']) {
+    const rejected = await getJson(`/api/v1/admin/security-events?${query}`, adminToken);
+    assert.equal(rejected.status, 400, `${query} : ${JSON.stringify(rejected.body)}`);
+  }
+  assert.equal(queries, 0, 'aucune requête SQL ne doit partir avec une date invalide');
+
+  const valid = await getJson('/api/v1/admin/security-events?from=2026-01-01&to=2026-01-02T23:59:59Z', adminToken);
+  assert.equal(valid.status, 200, JSON.stringify(valid.body));
+  assert.equal(queries, 1);
+  assert.equal(Object.getOwnPropertySymbols(lastOptions.where.createdAt).length, 2);
+  for (const symbol of Object.getOwnPropertySymbols(lastOptions.where.createdAt)) {
+    assert.ok(lastOptions.where.createdAt[symbol] instanceof Date);
+  }
+
+  const summary = await getJson('/api/v1/admin/security-events/summary', adminToken);
+  assert.equal(summary.status, 200);
+  assert.equal(summary.headers.get('cache-control'), 'private, no-store');
 });

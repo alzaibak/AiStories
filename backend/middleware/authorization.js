@@ -58,14 +58,18 @@ async function authenticate(req, res, next) {
       return res.status(403).json({ message: 'Jeton CSRF manquant ou invalide.', code: 'CSRF_INVALID' });
     }
     const adminRequest = /^\/api\/(?:v1\/)?admin(?:\/|$)/.test(req.originalUrl);
-    if (adminRequest && (claims.aud !== 'admin' || !ADMIN_ROLES.includes(user.role))) {
+    // Le contrôle de sauvegarde reste hors du préfixe /admin pour être appelé
+    // par les sondes, mais exige la même session administrateur.
+    const backupHealthRequest = /^\/api\/(?:v1\/)?health\/backup(?:\/|\?|$)/.test(req.originalUrl);
+    const adminAreaRequest = adminRequest || backupHealthRequest;
+    if (adminAreaRequest && (claims.aud !== 'admin' || !ADMIN_ROLES.includes(user.role))) {
       return res.status(403).json({ message: 'Une session administrateur valide est requise.' });
     }
     // Read-only story preview: admins, editors and reviewers may open a part
     // (and its quiz) from the public reader to check their work.
     const previewRequest = req.method === 'GET' &&
       /\/stories\/[^/]+(?:\/parts\/[^/]+(?:\/quiz)?)?(?:\?|$)/.test(req.originalUrl);
-    if (claims.aud === 'admin' && !adminRequest && !previewRequest && !/\/auth\/me(?:\?|$)/.test(req.originalUrl)) {
+    if (claims.aud === 'admin' && !adminAreaRequest && !previewRequest && !/\/auth\/me(?:\?|$)/.test(req.originalUrl)) {
       return res.status(403).json({ message: 'Cette session est réservée au sous-domaine administrateur.' });
     }
     // Un compte marqué « mot de passe à changer » garde deux portes de sortie :

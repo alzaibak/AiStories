@@ -1,4 +1,5 @@
 const express = require('express');
+const { rateLimit } = require('express-rate-limit');
 const { Op, fn, col } = require('sequelize');
 const {
   MysteryBox,
@@ -43,6 +44,13 @@ const {
 const router = express.Router();
 const admins = [authenticate, allowRoles('ADMIN', 'SUPER_ADMIN')];
 const readers = [authenticate, allowRoles('READER')];
+const trackRateLimit = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { message: 'Trop de suivis. Réessayez dans une minute.', code: 'RATE_LIMITED' }
+});
 
 function apiError(status, message, code) {
   const error = new Error(message);
@@ -258,7 +266,7 @@ router.post('/mystery-box/:slug/notify', authenticate, async (req, res, next) =>
   }
 });
 
-router.post('/mystery-box/:slug/track', validateBody(schemas.trackSchema), async (req, res, next) => {
+router.post('/mystery-box/:slug/track', trackRateLimit, validateBody(schemas.trackSchema), async (req, res, next) => {
   try {
     const box = await MysteryBox.findOne({ where: { slug: req.params.slug }, attributes: ['id'] });
     if (!box) return res.status(404).json({ message: 'Mystery box not found.' });

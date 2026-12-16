@@ -5,6 +5,7 @@ const helmet = require('helmet');
 const { rateLimit } = require('express-rate-limit');
 const swaggerUi = require('swagger-ui-express');
 const { apiErrorResponse, requestLanguage } = require('./utils/apiErrors');
+const { authenticate, allowRoles } = require('./middleware/authorization');
 const { loadEnvironment, assertRequiredEnvironment } = require('./config/environment');
 loadEnvironment();
 const sequelize = require('./config/database');
@@ -307,8 +308,10 @@ app.get('/api/v1/health', (req, res) => res.json({ status: 'ok', service: 'islam
 
 // Fraîcheur de la dernière sauvegarde (scripts/backup-all.cjs).
 // 200 = copie récente et réussie ; 503 = failed, stale, missing ou unreadable.
-app.get('/api/v1/health/backup', (req, res) => {
+// Route réservée aux administrateurs : elle expose l'état interne des copies.
+app.get('/api/v1/health/backup', authenticate, allowRoles('ADMIN', 'SUPER_ADMIN'), (req, res) => {
   const health = require('./services/backupHealth').readBackupHealth();
+  res.set('Cache-Control', 'private, no-store');
   res.status(health.ok ? 200 : 503).json({
     status: health.ok ? 'ok' : 'error',
     reason: health.reason,

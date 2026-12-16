@@ -8,7 +8,7 @@ const path = require('node:path');
 const jwt = require('jsonwebtoken');
 
 const { app } = require('../index');
-const { MediaAsset, User } = require('../models');
+const { Book, Entitlement, MediaAsset, User } = require('../models');
 const { getLocalStorageDirectory } = require('../utils/documentStorage');
 
 // Un éditeur est privilégié : `canAccessMedia` répond « accessible » sans
@@ -101,4 +101,75 @@ test('une image privée reste affichable en ligne', async () => {
 
 test('le stockage local pointe bien sur le dossier temporaire du test', () => {
   assert.equal(getLocalStorageDirectory(), path.resolve(tempRoot));
+});
+
+test('un média de livre non publié ou archivé reste inaccessible même avec un droit', async (context) => {
+  const previous = {
+    userFindByPk: User.findByPk,
+    mediaFindByPk: MediaAsset.findByPk,
+    bookFindByPk: Book.findByPk,
+    entitlementFindAll: Entitlement.findAll
+  };
+  let book = { id: 3, status: 'draft', isPublished: false };
+  const reader = {
+    id: 42,
+    role: 'READER',
+    status: 'ACTIVE',
+    emailVerifiedAt: new Date(),
+    tokenVersion: 0,
+    mustChangePassword: false,
+    language: 'fr'
+  };
+  const readerToken = jwt.sign({
+    id: reader.id,
+    role: reader.role,
+    aud: 'client',
+    status: reader.status,
+    tokenVersion: 0,
+    jti: `media-book-visibility-${Math.random()}`
+  }, process.env.JWT_SECRET_KEY);
+
+  User.findByPk = async () => reader;
+  MediaAsset.findByPk = async () => ({
+    id: 3,
+    bookId: 3,
+    storageKey: PDF_KEY,
+    mimeType: 'application/pdf',
+    depictionPolicyConfirmed: true,
+    metadata: {},
+    mediaType: 'ebook'
+  });
+  Book.findByPk = async () => book;
+  Entitlement.findAll = async () => [{
+    id: 1,
+    startsAt: new Date(Date.now() - 3_600_000),
+    expiresAt: null,
+    revokedAt: null,
+    downloadLimit: null,
+    downloadCount: 0
+  }];
+  context.after(() => {
+    User.findByPk = previous.userFindByPk;
+    MediaAsset.findByPk = previous.mediaFindByPk;
+    Book.findByPk = previous.bookFindByPk;
+    Entitlement.findAll = previous.entitlementFindAll;
+  });
+
+  const requestFile = () => fetch(`${baseUrl}/3/file`, {
+    headers: { authorization: `Bearer ${readerToken}` }
+  });
+
+  const draft = await requestFile();
+  assert.equal(draft.status, 403);
+  assert.equal((await draft.json()).code, 'CONTENT_LOCKED');
+
+  book = { id: 3, status: 'archived', isPublished: true };
+  const archived = await requestFile();
+  assert.equal(archived.status, 403);
+  assert.equal((await archived.json()).code, 'CONTENT_LOCKED');
+
+  book = { id: 3, status: 'published', isPublished: false };
+  const published = await requestFile();
+  assert.equal(published.status, 200);
+  assert.equal(await published.text(), '%PDF-1.4\ntest\n%%EOF\n');
 });

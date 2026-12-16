@@ -147,3 +147,53 @@ test('an admin can approve their own draft video without a second reviewer', asy
   assert.equal(video.status, 'published');
   assert.equal(video.reviewedBy, 8);
 });
+
+test('an admin cannot approve their own story through the review workflow', async (context) => {
+  const previousSecret = process.env.JWT_SECRET_KEY;
+  process.env.JWT_SECRET_KEY = 'test-secret-for-self-review-story';
+  const originalFindUser = User.findByPk;
+  const originalFindStory = Story.findByPk;
+  const admin = {
+    id: 8,
+    role: 'ADMIN',
+    status: 'ACTIVE',
+    emailVerifiedAt: new Date(),
+    tokenVersion: 0,
+    mustChangePassword: false,
+    language: 'fr',
+    firstName: 'Admin',
+    lastName: 'Unique'
+  };
+  let saves = 0;
+  const story = {
+    id: 6,
+    authorId: 8,
+    status: 'in_review',
+    title: 'Histoire',
+    slug: 'histoire-auto-approbation',
+    save: async () => { saves += 1; }
+  };
+  User.findByPk = async () => admin;
+  Story.findByPk = async () => story;
+
+  const server = await startServer(context);
+  context.after(() => {
+    User.findByPk = originalFindUser;
+    Story.findByPk = originalFindStory;
+    if (previousSecret === undefined) delete process.env.JWT_SECRET_KEY;
+    else process.env.JWT_SECRET_KEY = previousSecret;
+  });
+
+  const token = jwt.sign({ id: 8, role: 'ADMIN', status: 'ACTIVE', aud: 'admin', tokenVersion: 0, jti: `self-review-${Math.random()}` }, process.env.JWT_SECRET_KEY);
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/v1/admin/content/stories/6/review`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'accept-language': 'fr' },
+    body: JSON.stringify({ decision: 'approved', comments: '' })
+  });
+  const body = await response.json();
+
+  assert.equal(response.status, 403, JSON.stringify(body));
+  assert.equal(body.code, 'SELF_APPROVAL_FORBIDDEN');
+  assert.equal(story.status, 'in_review', 'le statut ne doit pas changer');
+  assert.equal(saves, 0, 'aucune publication ne doit être écrite');
+});
