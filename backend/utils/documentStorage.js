@@ -51,6 +51,10 @@ function createMediaKey() {
   return `${storageKeyPrefix('private-story-media')}/${randomUUID()}`;
 }
 
+function createPrivateDocumentKey() {
+  return `${storageKeyPrefix('private-documents')}/${randomUUID()}`;
+}
+
 function isLocalStorageKey(key) {
   return typeof key === 'string' && key.startsWith('local/');
 }
@@ -126,7 +130,8 @@ async function ensureLocalStorageDirectories() {
   await Promise.all([
     fs.promises.mkdir(getLocalUploadDirectory(), { recursive: true }),
     fs.promises.mkdir(path.join(root, 'private-story-media'), { recursive: true }),
-    fs.promises.mkdir(path.join(root, 'private-story-media-uploads'), { recursive: true })
+    fs.promises.mkdir(path.join(root, 'private-story-media-uploads'), { recursive: true }),
+    fs.promises.mkdir(path.join(root, 'private-documents'), { recursive: true })
   ]);
 }
 
@@ -190,6 +195,7 @@ module.exports = {
   MAX_DOCUMENT_BYTES,
   createMediaUploadKey,
   createMediaKey,
+  createPrivateDocumentKey,
   createUploadForm,
   createMediaUploadForm,
   getDocumentMetadata,

@@ -10,6 +10,7 @@ import {
   ChevronRight,
   CircleDollarSign,
   ClipboardList,
+  FileText,
   Gift,
   Heart,
   Home,
@@ -72,7 +73,8 @@ const navigation: Array<{
       { label: 'الكتب والكتب الإلكترونية', to: 'shop/books', icon: ShoppingBag },
       { label: 'صناديق الغموض', to: 'shop/mystery-boxes', icon: Gift },
       { label: 'المرتجعات والاستردادات', to: 'shop/returns', icon: RotateCcw },
-      { label: 'الطلبات', to: 'orders', icon: ClipboardList }
+      { label: 'الطلبات', to: 'orders', icon: ClipboardList },
+      { label: 'المستندات', to: 'documents', icon: FileText }
     ]
   },
   {
@@ -123,6 +125,7 @@ const knownRoutes: Array<{ path: string; label: string }> = [
   { path: '/admin/shop/returns/settings', label: 'سياسة الإرجاع' },
   { path: '/admin/shop/returns', label: 'المرتجعات والاستردادات' },
   { path: '/admin/orders', label: 'الطلبات' },
+  { path: '/admin/documents', label: 'المستندات' },
   { path: '/admin/money/donations', label: 'التبرعات والحملات' },
   { path: '/admin/money/promo-codes', label: 'رموز الخصم والهدايا' },
   { path: '/admin/subscriptions', label: 'الاشتراكات' },
@@ -263,7 +266,7 @@ export default function AdminLayout() {
   if (user.role === 'SUPER_ADMIN' && pathWithoutLocale === '/admin/content/review-queue') {
     return <Navigate to={basePath} replace />;
   }
-  if (isEditor && pathWithoutLocale !== '/admin/system/2fa' && ['/admin/orders', '/admin/subscriptions', '/admin/system', '/admin/money', '/admin/community', '/admin/shop/mystery-boxes', '/admin/shop/returns'].some((path) => pathWithoutLocale.startsWith(path))) {
+  if (isEditor && pathWithoutLocale !== '/admin/system/2fa' && ['/admin/orders', '/admin/documents', '/admin/subscriptions', '/admin/system', '/admin/money', '/admin/community', '/admin/shop/mystery-boxes', '/admin/shop/returns'].some((path) => pathWithoutLocale.startsWith(path))) {
     return <Navigate to={basePath} replace />;
   }
   if (twoFactorRequired) {

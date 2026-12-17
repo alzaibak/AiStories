@@ -17,6 +17,7 @@ import {
   AdminTeamsPage
 } from '@/pages/stories/AdminOperationsPages';
 import AdminLayout from '@/pages/stories/AdminLayout';
+import AdminDocumentsPage from '@/pages/stories/AdminDocumentsPage';
 import { AdminMysteryBoxEditorPage, AdminMysteryBoxesPage, AdminMysteryBoxPurchasesPage } from '@/pages/stories/AdminMysteryBoxPages';
 import {
   AdminBooksPage,
@@ -93,6 +94,7 @@ export default function AdminApp() {
               <Route path="shop/returns/settings" element={<AdminReturnSettingsPage />} />
               <Route path="shop/returns/:returnId" element={<AdminReturnDetailPage />} />
               <Route path="orders" element={<AdminStoreOrdersPage />} />
+              <Route path="documents" element={<AdminDocumentsPage />} />
               <Route path="money/payments" element={<AdminRedirect to="/admin/orders" />} />
               <Route path="money/donations" element={<AdminDonationsPage />} />
               <Route path="money/promo-codes" element={<AdminPromoCodesPage />} />

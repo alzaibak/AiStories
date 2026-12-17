@@ -10,7 +10,7 @@ const DEFAULT_MAX_AGE_HOURS = 24;
 const DEFAULT_LIMIT = 200;
 // Dossiers de structure créés au démarrage de l'API : les retirer casserait
 // l'envoi local (multer écrit dans `uploads/`).
-const STRUCTURAL_DIRECTORIES = new Set(['uploads', 'private-story-media', 'private-story-media-uploads']);
+const STRUCTURAL_DIRECTORIES = new Set(['uploads', 'private-story-media', 'private-story-media-uploads', 'private-documents']);
 // Dossier des fichiers temporaires de multer : `local/uploads/<uuid>` est écrit
 // pendant la requête, avant que la fiche MediaAsset ne soit créée. Un fichier
 // sans référence y est donc normal, pas orphelin ; le balayer supprimerait un
@@ -89,7 +89,7 @@ function createUploadSweep({
   logger = console
 } = {}) {
   const activeModels = models || require('../models');
-  const { MediaAsset, Book, StorageDeletionJob } = activeModels;
+  const { MediaAsset, Book, StorageDeletionJob, PrivateDocument } = activeModels;
   const removeDocumentObject = deleteDocumentObject || require('./documentStorage').deleteDocumentObject;
   const deletionJobs = require('./deletionJobs');
   const queueDeletionJobFn = queueDeletionJob || deletionJobs.enqueueDeletionJob;
@@ -115,6 +115,12 @@ function createUploadSweep({
       const books = await Book.findAll({});
       for (const book of books) {
         for (const key of bookDocumentKeys(book)) keys.add(key);
+      }
+    }
+    if (PrivateDocument) {
+      const documents = await PrivateDocument.findAll({});
+      for (const document of documents) {
+        if (isDeletableKey(document.storageKey)) keys.add(document.storageKey);
       }
     }
     return keys;

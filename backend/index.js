@@ -366,6 +366,7 @@ app.use('/api/v1', require('./routes/contact'));
 app.use('/api/v1', require('./routes/newsletter'));
 app.use('/api/v1', require('./routes/favorites'));
 app.use('/api/v1', require('./routes/adminExtras'));
+app.use('/api/v1', require('./routes/documents').router);
 app.use('/api/v1', require('./routes/twoFactor'));
 app.use('/api/v1', require('./routes/roleAuthentication'));
 app.use('/api/v1', require('./routes/cart'));
