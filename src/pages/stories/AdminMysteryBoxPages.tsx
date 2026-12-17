@@ -2495,10 +2495,48 @@ export function AdminMysteryBoxPurchasesPage() {
   function printPacking(purchase: Purchase) {
     const popup = window.open('', '_blank', 'width=820,height=920');
     if (!popup) return;
+    const doc = popup.document;
     const address = purchase.shippingAddress || {};
-    popup.document.write(`<!doctype html><html dir="${language === 'ar' ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><title>${escapeHtml(t('printTitle'))} #${purchase.id}</title><style>body{font-family:system-ui,sans-serif;padding:36px;color:#111}header{border-bottom:2px solid #064e3b;padding-bottom:12px;margin-bottom:20px}h1{font-size:22px;margin:0 0 4px}ul{padding-inline-start:20px;line-height:1.9}.address{background:#f7f6f0;padding:14px;border-radius:10px;margin:16px 0;line-height:1.8}small{color:#555}@media print{button{display:none}}</style></head><body><header><h1>${escapeHtml(t('printTitle'))}</h1><small>${escapeHtml(t('order'))} #${purchase.id} · ${escapeHtml(dateText(purchase.createdAt, language))}</small></header><h2>${escapeHtml(t('itemSummary'))}</h2><ul>${purchase.items.map((item) => `<li>${escapeHtml(item.displayName || item.type)} × ${item.quantity}${item.isPhysical ? ' — ' + escapeHtml(t('physicalTag')) : ''}</li>`).join('')}</ul><div class="address"><strong>${escapeHtml(t('address'))}</strong><br>${escapeHtml(address.name)} · ${escapeHtml(address.phone)}<br>${escapeHtml(address.line1)}${address.line2 ? '، ' + escapeHtml(address.line2) : ''}<br>${escapeHtml(address.postalCode)} ${escapeHtml(address.city)}، ${escapeHtml(address.country)}</div><p><small>${escapeHtml(purchase.user?.email || '')}</small></p><button id="print-button" type="button">${escapeHtml(t('printTitle'))}</button></body></html>`);
-    popup.document.close();
-    popup.document.getElementById('print-button')?.addEventListener('click', () => popup.print());
+    doc.title = `${t('printTitle')} #${purchase.id}`;
+    doc.documentElement.lang = language;
+    doc.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
+    doc.head.textContent = '';
+    const style = doc.createElement('style');
+    style.textContent = 'body{font-family:system-ui,sans-serif;padding:36px;color:#111}header{border-bottom:2px solid #064e3b;padding-bottom:12px;margin-bottom:20px}h1{font-size:22px;margin:0 0 4px}ul{padding-inline-start:20px;line-height:1.9}.address{background:#f7f6f0;padding:14px;border-radius:10px;margin:16px 0;line-height:1.8}small{color:#555}@media print{button{display:none}}';
+    doc.head.appendChild(style);
+    doc.body.textContent = '';
+    // Construction par nœuds et textContent : aucune chaîne HTML n'est interprétée.
+    const append = (parent: HTMLElement, tag: string, text?: string) => {
+      const node = doc.createElement(tag);
+      if (text !== undefined) node.textContent = text;
+      parent.appendChild(node);
+      return node;
+    };
+    const header = append(doc.body, 'header');
+    append(header, 'h1', t('printTitle'));
+    append(header, 'small', `${t('order')} #${purchase.id} · ${dateText(purchase.createdAt, language)}`);
+    append(doc.body, 'h2', t('itemSummary'));
+    const list = append(doc.body, 'ul');
+    for (const item of purchase.items) {
+      append(list, 'li', `${item.displayName || item.type} × ${item.quantity}${item.isPhysical ? ' — ' + t('physicalTag') : ''}`);
+    }
+    const addressBox = append(doc.body, 'div');
+    addressBox.className = 'address';
+    append(addressBox, 'strong', t('address'));
+    addressBox.appendChild(doc.createElement('br'));
+    addressBox.appendChild(doc.createTextNode(`${address.name || ''} · ${address.phone || ''}`));
+    addressBox.appendChild(doc.createElement('br'));
+    addressBox.appendChild(doc.createTextNode(`${address.line1 || ''}${address.line2 ? '، ' + address.line2 : ''}`));
+    addressBox.appendChild(doc.createElement('br'));
+    addressBox.appendChild(doc.createTextNode(`${address.postalCode || ''} ${address.city || ''}، ${address.country || ''}`));
+    const emailLine = append(doc.body, 'p');
+    append(emailLine, 'small', purchase.user?.email || '');
+    const button = doc.createElement('button');
+    button.id = 'print-button';
+    button.type = 'button';
+    button.textContent = t('printTitle');
+    button.addEventListener('click', () => popup.print());
+    doc.body.appendChild(button);
     popup.focus();
     popup.print();
   }

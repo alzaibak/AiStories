@@ -158,9 +158,14 @@ describe('accès à la création de livre', () => {
     auth.role = 'EDITOR';
     await renderAt('/fr/admin/shop/books/new');
 
-    expect(container?.textContent).toContain('Ce livre sera enregistré en brouillon à 0 € et sans fichier PDF.');
+    expect(container?.textContent).toContain('Ce livre sera enregistré en brouillon numérique à 0 € et sans fichier PDF.');
     expect(container?.textContent).toContain('Le téléversement de PDF est désactivé pour les éditeurs.');
     expect(container?.textContent).toContain('Enregistrer comme brouillon');
+
+    const availability = container?.querySelector<HTMLSelectElement>('[data-field="availabilityMode"]');
+    expect(availability).not.toBeNull();
+    expect(availability?.disabled).toBe(true);
+    expect(availability?.value).toBe('digital_only');
 
     const priceInput = container?.querySelector<HTMLInputElement>('input[type="number"]');
     expect(priceInput).not.toBeNull();
@@ -175,7 +180,9 @@ describe('accès à la création de livre', () => {
   it('laisse le prix et l’upload PDF actifs pour un administrateur', async () => {
     await renderAt('/fr/admin/shop/books/new');
 
-    expect(container?.textContent).not.toContain('Ce livre sera enregistré en brouillon à 0 €');
+    expect(container?.textContent).not.toContain('Ce livre sera enregistré en brouillon numérique à 0 €');
+    const availability = container?.querySelector<HTMLSelectElement>('[data-field="availabilityMode"]');
+    expect(availability?.disabled).toBe(false);
     const priceInput = container?.querySelector<HTMLInputElement>('input[type="number"]');
     expect(priceInput?.disabled).toBe(false);
     for (const input of container?.querySelectorAll<HTMLInputElement>('input[type="file"][accept*="pdf"]') || []) {
@@ -194,7 +201,7 @@ describe('accès à la création de livre', () => {
 
     const createCall = apiMock.post.mock.calls.find(([path]) => path === '/admin/content/books');
     expect(createCall).toBeDefined();
-    expect(createCall?.[1]).toMatchObject({ price: 0, digitalPrice: 0 });
+    expect(createCall?.[1]).toMatchObject({ availabilityMode: 'digital_only', price: 0, digitalPrice: 0 });
     expect(createCall?.[1]).not.toHaveProperty('previewFileKey');
     expect(createCall?.[1]).not.toHaveProperty('bookFiles');
     expect(createCall?.[1]).not.toHaveProperty('isPublished');
@@ -208,8 +215,11 @@ describe('accès à la création de livre', () => {
     await renderAt('/fr/admin/shop/books/11/edit');
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
-    expect(container?.textContent).toContain('Ce livre sera enregistré sans modification du prix ni du fichier PDF.');
+    expect(container?.textContent).toContain('Ce livre sera enregistré sans modification du prix, de la disponibilité ni du fichier PDF.');
     expect(container?.textContent).toContain('Le téléversement de PDF est désactivé pour les éditeurs.');
+    const availability = container?.querySelector<HTMLSelectElement>('[data-field="availabilityMode"]');
+    expect(availability?.disabled).toBe(true);
+    expect(availability?.value).toBe('digital_only');
     const priceInput = container?.querySelector<HTMLInputElement>('input[type="number"]');
     expect(priceInput).not.toBeNull();
     expect(priceInput?.disabled).toBe(true);
@@ -232,8 +242,11 @@ describe('accès à la création de livre', () => {
     await renderAt('/fr/admin/shop/books/12/edit');
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
-    expect(container?.textContent).toContain('Ce livre sera enregistré sans modification du prix ni du fichier PDF.');
-    expect(container?.textContent).toContain('Seul un administrateur peut modifier la devise, le stock, les retours, la livraison et ajouter un PDF plus tard.');
+    expect(container?.textContent).toContain('Ce livre sera enregistré sans modification du prix, de la disponibilité ni du fichier PDF.');
+    expect(container?.textContent).toContain('Seul un administrateur peut modifier le prix, la disponibilité, la devise, le stock, les retours, la livraison et ajouter un PDF plus tard.');
+    const availability = container?.querySelector<HTMLSelectElement>('[data-field="availabilityMode"]');
+    expect(availability?.disabled).toBe(true);
+    expect(availability?.value).toBe('both');
 
     const fields = [
       'currency',
@@ -269,7 +282,8 @@ describe('accès à la création de livre', () => {
     await renderAt('/fr/admin/shop/books/12/edit');
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
-    expect(container?.textContent).not.toContain('Seul un administrateur peut modifier la devise, le stock, les retours, la livraison');
+    expect(container?.textContent).not.toContain('Seul un administrateur peut modifier le prix, la disponibilité, la devise, le stock, les retours, la livraison');
+    expect(container?.querySelector<HTMLSelectElement>('[data-field="availabilityMode"]')?.disabled).toBe(false);
     for (const field of [
       'currency',
       'stockQuantity',
@@ -294,7 +308,7 @@ describe('accès à la création de livre', () => {
     await renderAt('/fr/admin/shop/books/11/edit');
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
-    expect(container?.textContent).not.toContain('Ce livre sera enregistré sans modification du prix');
+    expect(container?.textContent).not.toContain('Ce livre sera enregistré sans modification du prix, de la disponibilité');
     const priceInput = container?.querySelector<HTMLInputElement>('input[type="number"]');
     expect(priceInput?.disabled).toBe(false);
     for (const input of container?.querySelectorAll<HTMLInputElement>('input[type="file"][accept*="pdf"]') || []) {

@@ -662,8 +662,14 @@ test('les photos de retour acceptent https et les chemins média internes mais r
     'file:///etc/passwd',
     'ftp://example.test/photo.jpg',
     'https://user:pass@example.test/photo.jpg',
+    'https://cdn.example.test/photo.jpg',
     '/admin/returns',
-    'uploads/public/photo.jpg'
+    'uploads/public/photo.jpg',
+    '/uploads/private/photo.jpg',
+    '/uploads/public/../private/photo.jpg',
+    '/uploads/public/%2e%2e/private/photo.jpg',
+    '/media-assets/12/url',
+    '/media-assets/12/file/extra'
   ]) {
     const refused = await env.request('POST', '/me/returns', {
       token: context.readerToken,
@@ -678,19 +684,30 @@ test('les photos de retour acceptent https et les chemins média internes mais r
   }
   assert.equal(await env.models.ReturnRequest.count(), 0, 'aucun retour invalide ne doit être créé');
 
+  const tooMany = await env.request('POST', '/me/returns', {
+    token: context.readerToken,
+    body: {
+      ...base,
+      photos: Array.from({ length: 9 }, (_, index) => `/uploads/public/covers/retour-${index}.jpg`)
+    }
+  });
+  assert.equal(tooMany.status, 422, 'plus de 8 photos doit être refusé');
+  assert.equal(tooMany.data.code, 'VALIDATION_FAILED');
+
   const photos = [
-    'https://cdn.example.test/retour.jpg',
-    '/uploads/public/covers/retour.webp',
-    '/media-assets/12/url'
+    'https://api.dipahnt.fr/uploads/public/covers/retour.jpg',
+    '  /uploads/public/covers/retour.webp  ',
+    '/media-assets/12/file'
   ];
   const accepted = await env.request('POST', '/me/returns', {
     token: context.readerToken,
     body: { ...base, photos }
   });
   assert.equal(accepted.status, 201, JSON.stringify(accepted.data));
-  assert.deepEqual(accepted.data.photos, photos);
+  const expectedPhotos = photos.map((photo) => photo.trim());
+  assert.deepEqual(accepted.data.photos, expectedPhotos);
   const row = await env.models.ReturnRequest.findByPk(accepted.data.id);
-  assert.deepEqual(row.photos, photos);
+  assert.deepEqual(row.photos, expectedPhotos);
 });
 
 test('les réponses lecteur des retours masquent les champs internes et staff', async () => {

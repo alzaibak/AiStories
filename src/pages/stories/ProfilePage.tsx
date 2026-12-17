@@ -16,7 +16,10 @@ import {
 } from '@/components/badges/BadgeCircle';
 import { useReturnPolicy } from '@/hooks/useReturnPolicy';
 import { PageHeader } from '@/components/ui/PageHeader';
+import { PrivacySettingsCard } from '@/components/PrivacySettingsCard';
 import { SiteLayout } from './StoryPlatform';
+
+const MAX_RETURN_PHOTOS = 8;
 
 type BadgeItem = BadgeView & {
   code: string;
@@ -633,7 +636,7 @@ export function ProfilePage() {
   }
 
   function photoList() {
-    return returnPhotos.split(/[\n,]/).map((value) => value.trim()).filter(Boolean);
+    return returnPhotos.split(/\r?\n/).map((value) => value.trim()).filter(Boolean);
   }
 
   async function reviewReturn() {
@@ -644,7 +647,12 @@ export function ProfilePage() {
       return;
     }
     const reasonDef = returnReasons.find((reason) => reason.code === returnReason);
-    if (reasonDef?.requiresPhotos && !photoList().length) {
+    const photos = photoList();
+    if (photos.length > MAX_RETURN_PHOTOS) {
+      setReturnError(t('يمكنك إضافة 8 روابط صور كحد أقصى.'));
+      return;
+    }
+    if (reasonDef?.requiresPhotos && !photos.length) {
       setReturnError(t('أضف صورة واحدة على الأقل لهذا السبب.'));
       return;
     }
@@ -672,6 +680,11 @@ export function ProfilePage() {
       setReturnError(t('اختر كتابًا واحدًا على الأقل.'));
       return;
     }
+    const photos = photoList();
+    if (photos.length > MAX_RETURN_PHOTOS) {
+      setReturnError(t('يمكنك إضافة 8 روابط صور كحد أقصى.'));
+      return;
+    }
     setReturnBusy(true);
     setReturnError(null);
     try {
@@ -680,7 +693,7 @@ export function ProfilePage() {
         items,
         reason: returnReason,
         reasonDetails: returnDetails.trim(),
-        photos: photoList(),
+        photos,
         language
       });
       setNotice(t('تم إرسال طلب الإرجاع.'));
@@ -1616,6 +1629,8 @@ export function ProfilePage() {
                       </label>
                     ))}
                   </div>
+
+                  <PrivacySettingsCard language={language} />
 
                   <div className="rounded-2xl border border-line bg-surface p-5">
                     <h2 className="text-sm font-semibold uppercase tracking-wide text-brand-ink">{t('الجلسة')}</h2>

@@ -1,6 +1,41 @@
 const { SecurityEvent, User } = require('../models');
 
 const SEVERITIES = ['info', 'warning', 'high', 'critical'];
+const SENSITIVE_METADATA_KEY = /(password|passwd|secret|token|authorization|cookie|session|email|phone|address)/i;
+const MAX_METADATA_KEYS = 30;
+const MAX_METADATA_DEPTH = 3;
+const MAX_METADATA_STRING = 500;
+
+function sanitizeMetadataValue(value, depth = 0) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string') return value.slice(0, MAX_METADATA_STRING);
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'boolean') return value;
+  if (depth >= MAX_METADATA_DEPTH) return null;
+  if (Array.isArray(value)) {
+    return value.slice(0, 20).map((entry) => sanitizeMetadataValue(entry, depth + 1));
+  }
+  if (typeof value === 'object') {
+    const result = {};
+    for (const [key, entry] of Object.entries(value).slice(0, MAX_METADATA_KEYS)) {
+      if (typeof key !== 'string' || !key || key.length > 80) continue;
+      result[key] = SENSITIVE_METADATA_KEY.test(key)
+        ? '[redacted]'
+        : sanitizeMetadataValue(entry, depth + 1);
+    }
+    return result;
+  }
+  return null;
+}
+
+/**
+ * Un journal de sécurité ne doit jamais conserver un secret, un jeton ou une
+ * donnée personnelle brute, même si un appelant en a passé par erreur.
+ */
+function sanitizeMetadata(metadata) {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return {};
+  return sanitizeMetadataValue(metadata, 0);
+}
 
 function requestIp(req) {
   return String(req?.ip || req?.headers?.['x-forwarded-for'] || '').split(',')[0].trim().slice(0, 64) || null;
@@ -32,7 +67,7 @@ async function logSecurityEvent(req, {
       type: String(type || 'security_event').slice(0, 80),
       severity: SEVERITIES.includes(severity) ? severity : 'warning',
       reason: String(reason || 'Blocked request').slice(0, 1000),
-      metadata
+      metadata: sanitizeMetadata(metadata)
     });
     if (['high', 'critical'].includes(event.severity)) {
       await alertAdmins(event);
@@ -108,4 +143,4 @@ async function alertAdmins(event) {
   }
 }
 
-module.exports = { logSecurityEvent, requestIp };
+module.exports = { logSecurityEvent, requestIp, sanitizeMetadata };

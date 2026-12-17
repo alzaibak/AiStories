@@ -11,6 +11,11 @@ export function isSiteLanguage(value: unknown): value is SiteLanguage {
 }
 
 const english: Record<string, string> = {
+  'المعلومات القانونية': 'Legal information',
+  'تعذر تحميل الصفحة.': 'Could not load the page.',
+  'يجب الموافقة على الشروط العامة للبيع قبل المتابعة.': 'You must accept the terms of sale before continuing.',
+  'أوافق على الشروط العامة للبيع (CGV) وأقرّ بأنني اطلعت على سياسة الإرجاع.': 'I accept the terms of sale (CGV) and confirm that I have read the returns policy.',
+  'قراءة الشروط العامة': 'Read the terms of sale',
   'تحميل الفاتورة': 'Download invoice',
   'جارٍ تجهيز الفاتورة…': 'Preparing invoice…',
   'تعذر تنزيل الفاتورة.': 'Could not download the invoice.',
@@ -829,8 +834,9 @@ const english: Record<string, string> = {
   'لا توجد كتب إلكترونية حتى الآن.': 'There are no ebooks yet.',
   'يمكنك اختيار ملف جديد لاستبدال PDF الحالي.': 'Choose a new file to replace the current PDF.',
   'يمكن حفظ الكتاب كمسودة وإرفاق PDF لاحقًا.': 'You can save the book as a draft and attach a PDF later.',
-  'سيُحفظ هذا الكتاب كمسودة بسعر 0 € وبدون ملف PDF. يمكن للمسؤول وحده تعديل السعر وإضافة ملف PDF لاحقًا.': 'This book will be saved as a draft at €0 and without a PDF file. Only an administrator can change the price and add a PDF later.',
-  'سيُحفظ هذا الكتاب دون تغيير السعر أو ملف PDF. يمكن للمسؤول وحده تعديل السعر والعملة والمخزون والإرجاع والشحن وإضافة ملف PDF لاحقًا.': 'This book will be saved without changing its price or PDF file. Only an administrator can change the price, currency, stock, returns and shipping and add a PDF later.',
+  'سيُحفظ هذا الكتاب كمسودة رقمية بسعر 0 € وبدون ملف PDF. يمكن للمسؤول وحده تعديل السعر والتوفّر وإضافة ملف PDF لاحقًا.': 'This book will be saved as a digital draft at €0 and without a PDF file. Only an administrator can change the price, availability and add a PDF later.',
+  'سيُحفظ هذا الكتاب دون تغيير السعر أو التوفّر أو ملف PDF. يمكن للمسؤول وحده تعديل السعر والتوفّر والعملة والمخزون والإرجاع والشحن وإضافة ملف PDF لاحقًا.': 'This book will be saved without changing its price, availability or PDF file. Only an administrator can change the price, availability, currency, stock, returns and shipping and add a PDF later.',
+  'يمكنك إضافة 8 روابط صور كحد أقصى.': 'You can add at most 8 photo links (one link per line).',
   'رفع ملفات PDF غير مفعّل للمحررين.': 'PDF upload is disabled for editors.',
   'تم حفظ الكتاب كمسودة بسعر 0 € وبدون ملف PDF.': 'The book was saved as a draft at €0 and without a PDF file.',
   'إنشاء اختبار': 'Create quiz',
@@ -908,6 +914,11 @@ const english: Record<string, string> = {
 };
 
 const french: Record<string, string> = {
+  'المعلومات القانونية': 'Informations légales',
+  'تعذر تحميل الصفحة.': 'Impossible de charger la page.',
+  'يجب الموافقة على الشروط العامة للبيع قبل المتابعة.': 'Vous devez accepter les conditions générales de vente avant de continuer.',
+  'أوافق على الشروط العامة للبيع (CGV) وأقرّ بأنني اطلعت على سياسة الإرجاع.': 'J’accepte les conditions générales de vente (CGV) et confirme avoir lu la politique de retour.',
+  'قراءة الشروط العامة': 'Lire les conditions générales de vente',
   'تحميل الفاتورة': 'Télécharger la facture',
   'جارٍ تجهيز الفاتورة…': 'Préparation de la facture…',
   'تعذر تنزيل الفاتورة.': 'Impossible de télécharger la facture.',
@@ -1720,8 +1731,9 @@ const french: Record<string, string> = {
   'لا توجد كتب إلكترونية حتى الآن.': 'Il n’y a pas encore d’ebooks.',
   'يمكنك اختيار ملف جديد لاستبدال PDF الحالي.': 'Choisissez un nouveau fichier pour remplacer le PDF actuel.',
   'يمكن حفظ الكتاب كمسودة وإرفاق PDF لاحقًا.': 'Vous pouvez enregistrer le livre comme brouillon et joindre le PDF plus tard.',
-  'سيُحفظ هذا الكتاب كمسودة بسعر 0 € وبدون ملف PDF. يمكن للمسؤول وحده تعديل السعر وإضافة ملف PDF لاحقًا.': 'Ce livre sera enregistré en brouillon à 0 € et sans fichier PDF. Seul un administrateur pourra modifier le prix et ajouter un PDF plus tard.',
-  'سيُحفظ هذا الكتاب دون تغيير السعر أو ملف PDF. يمكن للمسؤول وحده تعديل السعر والعملة والمخزون والإرجاع والشحن وإضافة ملف PDF لاحقًا.': 'Ce livre sera enregistré sans modification du prix ni du fichier PDF. Seul un administrateur peut modifier la devise, le stock, les retours, la livraison et ajouter un PDF plus tard.',
+  'سيُحفظ هذا الكتاب كمسودة رقمية بسعر 0 € وبدون ملف PDF. يمكن للمسؤول وحده تعديل السعر والتوفّر وإضافة ملف PDF لاحقًا.': 'Ce livre sera enregistré en brouillon numérique à 0 € et sans fichier PDF. Seul un administrateur pourra modifier le prix, la disponibilité et ajouter un PDF plus tard.',
+  'سيُحفظ هذا الكتاب دون تغيير السعر أو التوفّر أو ملف PDF. يمكن للمسؤول وحده تعديل السعر والتوفّر والعملة والمخزون والإرجاع والشحن وإضافة ملف PDF لاحقًا.': 'Ce livre sera enregistré sans modification du prix, de la disponibilité ni du fichier PDF. Seul un administrateur peut modifier le prix, la disponibilité, la devise, le stock, les retours, la livraison et ajouter un PDF plus tard.',
+  'يمكنك إضافة 8 روابط صور كحد أقصى.': 'Vous pouvez ajouter au maximum 8 liens de photo (un lien par ligne).',
   'رفع ملفات PDF غير مفعّل للمحررين.': 'Le téléversement de PDF est désactivé pour les éditeurs.',
   'تم حفظ الكتاب كمسودة بسعر 0 € وبدون ملف PDF.': 'Le livre a été enregistré en brouillon à 0 € et sans fichier PDF.',
   'إنشاء اختبار': 'Créer un quiz',

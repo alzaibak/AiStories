@@ -44,6 +44,29 @@ const {
 const router = express.Router();
 const admins = [authenticate, allowRoles('ADMIN', 'SUPER_ADMIN')];
 const readers = [authenticate, allowRoles('READER')];
+// Un même visiteur ne compte qu’une fois par événement et par box pendant la
+// fenêtre : un rechargement ou un script ne gonfle plus les compteurs.
+const TRACK_DEDUPE_TTL_MS = 6 * 60 * 60 * 1000;
+const TRACK_DEDUPE_MAX_ENTRIES = 50000;
+const trackDedupe = new Map();
+
+function trackDedupeKey(req, boxId, event) {
+  const ip = String(req.ip || req.socket?.remoteAddress || 'unknown').slice(0, 64);
+  return `${boxId}:${event}:${ip}`;
+}
+
+function pruneTrackDedupe(now) {
+  if (trackDedupe.size < 1000) return;
+  for (const [key, expiresAt] of trackDedupe) {
+    if (expiresAt <= now) trackDedupe.delete(key);
+  }
+  while (trackDedupe.size >= TRACK_DEDUPE_MAX_ENTRIES) {
+    const oldest = trackDedupe.keys().next().value;
+    if (oldest === undefined) break;
+    trackDedupe.delete(oldest);
+  }
+}
+
 const trackRateLimit = rateLimit({
   windowMs: 60 * 1000,
   limit: 30,
@@ -270,8 +293,15 @@ router.post('/mystery-box/:slug/track', trackRateLimit, validateBody(schemas.tra
   try {
     const box = await MysteryBox.findOne({ where: { slug: req.params.slug }, attributes: ['id'] });
     if (!box) return res.status(404).json({ message: 'Mystery box not found.' });
-    const field = req.body.event === 'header_click' ? 'headerClickCount' : 'viewCount';
-    await MysteryBox.increment(field, { by: 1, where: { id: box.id } });
+    const now = Date.now();
+    pruneTrackDedupe(now);
+    const key = trackDedupeKey(req, box.id, req.body.event);
+    const expiresAt = trackDedupe.get(key);
+    if (!expiresAt || expiresAt <= now) {
+      trackDedupe.set(key, now + TRACK_DEDUPE_TTL_MS);
+      const field = req.body.event === 'header_click' ? 'headerClickCount' : 'viewCount';
+      await MysteryBox.increment(field, { by: 1, where: { id: box.id } });
+    }
     res.json({ ok: true });
   } catch (error) {
     next(error);

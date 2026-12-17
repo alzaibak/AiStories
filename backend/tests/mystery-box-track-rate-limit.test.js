@@ -40,10 +40,10 @@ test('la route de suivi mystery box est limitée par IP', async (context) => {
     const accepted = await track();
     assert.equal(accepted.status, 200, `tentative ${attempt + 1}`);
   }
-  assert.equal(increments, 30);
+  assert.equal(increments, 1, 'un même visiteur ne compte qu’une fois pour le même événement');
 
   const limited = await track();
   assert.equal(limited.status, 429);
   assert.equal((await limited.json()).code, 'RATE_LIMITED');
-  assert.equal(increments, 30, 'une requête refusée ne doit pas incrémenter le compteur');
+  assert.equal(increments, 1, 'une requête refusée ne doit pas incrémenter le compteur');
 });

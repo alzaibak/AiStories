@@ -110,7 +110,8 @@ test('une requête sans Origin ne reçoit jamais Access-Control-Allow-Origin: *'
 });
 
 function cspFromHeaders(file) {
-  const content = fs.readFileSync(path.join(__dirname, '..', '..', 'public', file), 'utf8');
+  const content = fs.readFileSync(path.join(__dirname, '..', '..', 'public', file), 'utf8')
+    .replaceAll('__API_ORIGIN__', 'https://api.dipahnt.fr');
   const match = content.match(/^\s*Content-Security-Policy:\s*(.+)$/m);
   assert.ok(match, `${file} doit contenir une Content-Security-Policy appliquée`);
   return match[1];
@@ -167,6 +168,24 @@ test('la CSP admin autorise les images externes sans scripts ni cadres tiers', (
   assert.equal(mediaSources.includes('https:'), false, 'media-src ne doit pas autoriser tout HTTPS');
   assert.equal(policy.includes('stripe.com'), false, 'l’admin ne charge pas Stripe');
   assert.deepEqual(directive(policy, 'script-src-attr'), ["'none'"]);
+});
+
+test('les en-têtes CSP lisent l’origine de l’API depuis le build', async () => {
+  for (const file of ['_headers', '_headers.admin']) {
+    const raw = fs.readFileSync(path.join(__dirname, '..', '..', 'public', file), 'utf8');
+    assert.ok(raw.includes('__API_ORIGIN__'), `${file} doit utiliser le jeton d’origine API`);
+    assert.doesNotMatch(
+      raw,
+      /^\s*(?:Content-Security-Policy|.*(?:img-src|connect-src|media-src|report-uri)):[^\n]*https:\/\/api\.dipahnt\.fr/m,
+      `${file} ne doit pas coder l’origine API en dur dans la CSP`
+    );
+  }
+  const { renderCspHeaders } = await import('../../scripts/csp-headers.mjs');
+  const rendered = renderCspHeaders(
+    'img-src __API_ORIGIN__; report-uri __API_ORIGIN__/api/v1/csp-report',
+    { API_PUBLIC_URL: 'https://api.example.test/api/v1' }
+  );
+  assert.equal(rendered, 'img-src https://api.example.test; report-uri https://api.example.test/api/v1/csp-report');
 });
 
 test('les origines de développement ne sont pas autorisées en production', () => {

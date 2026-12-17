@@ -1,5 +1,5 @@
 const { z } = require('zod');
-const { isSameOriginMediaPath } = require('../utils/mediaOrigins');
+const { isSameOriginMediaPath, allowedMediaOrigins } = require('../utils/mediaOrigins');
 
 const language = z.enum(['ar', 'en', 'fr']);
 
@@ -12,9 +12,12 @@ function isAllowedInternalMediaPath(value) {
   } catch {
     return false;
   }
-  if (!/^\/(?:uploads|media-assets)\//.test(decodedPath)) return false;
   if (/[\\\x00-\x1f\x7f]/.test(decodedPath)) return false;
-  return !decodedPath.split('/').includes('..');
+  if (decodedPath.split('/').includes('..')) return false;
+  // Seuls les fichiers publics et l'endpoint qui renvoie réellement l'image
+  // sont acceptés : `/media-assets/:id/url` renvoie du JSON, pas une image.
+  return /^\/uploads\/public\/[A-Za-z0-9._~\-/]+$/.test(decodedPath)
+    || /^\/media-assets\/[1-9]\d*\/file$/.test(decodedPath);
 }
 
 function isAllowedReturnPhoto(value) {
@@ -28,11 +31,12 @@ function isAllowedReturnPhoto(value) {
   } catch {
     return false;
   }
-  return url.protocol === 'https:' && Boolean(url.hostname) && !url.username && !url.password;
+  if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) return false;
+  return allowedMediaOrigins().has(url.origin.toLowerCase());
 }
 
 const returnPhotoSchema = z.string().trim().min(3).max(1000).refine(isAllowedReturnPhoto, {
-  message: 'Chaque photo doit être une URL https:// ou un chemin média interne.'
+  message: 'Chaque photo doit être une URL https:// d’une origine média autorisée ou un chemin média interne.'
 });
 
 const selectionSchema = z.object({

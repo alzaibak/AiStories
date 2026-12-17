@@ -491,6 +491,138 @@ test('un EDITOR peut créer un livre en brouillon avec des valeurs sûres forcé
   assert.equal(upload.payload.code, 'ADMIN_ROLE_REQUIRED');
 });
 
+test('un EDITOR qui crée un livre ne peut pas choisir d’offre imprimée ni de conditions commerciales', async () => {
+  const slug = `livre-editor-print-${suffix}`;
+  const response = await jsonFetch('/admin/content/books', {
+    token: editorToken,
+    method: 'POST',
+    body: {
+      title: 'Livre imprimé éditeur',
+      slug,
+      translations: { ar: { title: 'كتاب مطبوع' } },
+      availabilityMode: 'print_only',
+      format: 'print',
+      price: 30,
+      currency: 'USD',
+      stockQuantity: 10,
+      isReturnable: true,
+      returnWindowDays: 14,
+      shippingCountries: ['FR'],
+      shippingFees: { FR: 5 },
+      shippingFreeOver: 40,
+      isPublished: true
+    }
+  });
+  assert.equal(response.status, 201, JSON.stringify(response.payload));
+  createdBookIds.push(response.payload.id);
+
+  const stored = await Book.findByPk(response.payload.id);
+  assert.equal(stored.availabilityMode, 'digital_only');
+  assert.equal(stored.format, 'ebook');
+  assert.equal(stored.currency, 'EUR');
+  assert.equal(Number(stored.price), 0);
+  assert.equal(Number(stored.digitalPrice), 0);
+  assert.equal(stored.stockQuantity, null);
+  assert.equal(stored.isReturnable, false);
+  assert.equal(stored.returnWindowDays, null);
+  assert.equal((stored.shippingCountries || []).length, 0);
+  assert.equal(Object.keys(stored.shippingFees || {}).length, 0);
+  assert.equal(stored.shippingFreeOver, null);
+  assert.equal(stored.status, 'draft');
+});
+
+test('un EDITOR ne peut pas créer un ebook par URL externe', async () => {
+  const before = await MediaAsset.count();
+  const response = await jsonFetch('/admin/content/media', {
+    token: editorToken,
+    method: 'POST',
+    body: {
+      mediaType: 'ebook',
+      fileName: 'livre.pdf',
+      externalUrl: 'https://api.dipahnt.fr/uploads/public/covers/livre.pdf',
+      mimeType: 'application/pdf',
+      depictionPolicyConfirmed: true
+    }
+  });
+  assert.equal(response.status, 403);
+  assert.equal(response.payload.code, 'ADMIN_ROLE_REQUIRED');
+  assert.equal(await MediaAsset.count(), before);
+
+  const imageForBook = await jsonFetch('/admin/content/media', {
+    token: editorToken,
+    method: 'POST',
+    body: {
+      bookId: book.id,
+      mediaType: 'image',
+      fileName: 'couverture.webp',
+      externalUrl: 'https://api.dipahnt.fr/uploads/public/covers/couverture.webp',
+      mimeType: 'image/webp',
+      depictionPolicyConfirmed: true
+    }
+  });
+  assert.equal(imageForBook.status, 403);
+  assert.equal(imageForBook.payload.code, 'ADMIN_ROLE_REQUIRED');
+  assert.equal(await MediaAsset.count(), before);
+});
+
+test('un EDITOR qui ajoute un média à une histoire publiée la renvoie en révision', async () => {
+  await story.update({ status: 'published', approvedAt: new Date() });
+  let mediaId;
+  try {
+    const created = await jsonFetch('/admin/content/media', {
+      token: editorToken,
+      method: 'POST',
+      body: {
+        storyId: story.id,
+        mediaType: 'image',
+        fileName: 'illustration.webp',
+        externalUrl: 'https://api.dipahnt.fr/uploads/public/covers/illustration.webp',
+        mimeType: 'image/webp',
+        depictionPolicyConfirmed: true
+      }
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.payload));
+    mediaId = created.payload.id;
+    const stored = await Story.findByPk(story.id);
+    assert.equal(stored.status, 'in_review');
+    assert.equal(stored.approvedAt, null);
+  } finally {
+    await story.update({ status: 'draft', approvedAt: null });
+    if (mediaId) await MediaAsset.destroy({ where: { id: mediaId } }).catch(() => {});
+  }
+});
+
+test('un média refuse les métadonnées internes et les types non autorisés', async () => {
+  const metadata = await jsonFetch('/admin/content/media', {
+    token: adminToken,
+    method: 'POST',
+    body: {
+      mediaType: 'image',
+      fileName: 'illustration.webp',
+      externalUrl: 'https://api.dipahnt.fr/uploads/public/covers/illustration.webp',
+      mimeType: 'image/webp',
+      depictionPolicyConfirmed: true,
+      metadata: { uploadPending: false, uploadKey: 'cle-attaque' }
+    }
+  });
+  assert.equal(metadata.status, 422);
+  assert.equal(metadata.payload.code, 'VALIDATION_FAILED');
+
+  const mimeType = await jsonFetch('/admin/content/media', {
+    token: adminToken,
+    method: 'POST',
+    body: {
+      mediaType: 'image',
+      fileName: 'page.html',
+      externalUrl: 'https://api.dipahnt.fr/uploads/public/covers/page.html',
+      mimeType: 'text/html',
+      depictionPolicyConfirmed: true
+    }
+  });
+  assert.equal(mimeType.status, 422);
+  assert.equal(mimeType.payload.code, 'VALIDATION_FAILED');
+});
+
 test('un EDITOR ne peut pas définir bookFiles sur un livre', async () => {
   const response = await jsonFetch(`/admin/content/books/${book.id}`, {
     token: editorToken,

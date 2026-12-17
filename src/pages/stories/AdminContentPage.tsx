@@ -768,7 +768,7 @@ export default function AdminContentPage() {
         title: bookText.ar.title,
         description: bookText.ar.description,
         translations,
-        availabilityMode: bookForm.availabilityMode,
+        availabilityMode: isEditorBookCreate ? 'digital_only' : bookForm.availabilityMode,
         format: digitalOnly ? 'ebook' : 'print',
         price: isEditorBookCreate ? 0 : Number(bookForm.price),
         digitalPrice: isEditorBookCreate
@@ -1382,8 +1382,8 @@ export default function AdminContentPage() {
         <h2 className="mb-5 text-xl font-extrabold text-emerald-950">{bookId ? 'تعديل الكتاب' : pendingBookId ? 'استكمال رفع ملف PDF' : 'إضافة كتاب بلغاته'}</h2>
         {isEditorBookForm && <p role="status" className="mb-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold leading-6 text-amber-900">
           {bookId
-            ? 'سيُحفظ هذا الكتاب دون تغيير السعر أو ملف PDF. يمكن للمسؤول وحده تعديل السعر والعملة والمخزون والإرجاع والشحن وإضافة ملف PDF لاحقًا.'
-            : 'سيُحفظ هذا الكتاب كمسودة بسعر 0 € وبدون ملف PDF. يمكن للمسؤول وحده تعديل السعر وإضافة ملف PDF لاحقًا.'}
+            ? 'سيُحفظ هذا الكتاب دون تغيير السعر أو التوفّر أو ملف PDF. يمكن للمسؤول وحده تعديل السعر والتوفّر والعملة والمخزون والإرجاع والشحن وإضافة ملف PDF لاحقًا.'
+            : 'سيُحفظ هذا الكتاب كمسودة رقمية بسعر 0 € وبدون ملف PDF. يمكن للمسؤول وحده تعديل السعر والتوفّر وإضافة ملف PDF لاحقًا.'}
         </p>}
         <form onChange={() => setHasUnsavedChanges(true)} onSubmit={saveBook} className="space-y-7">
           <StorySectionHeader number={bookSectionNumber('info')} title="معلومات الكتاب" hint="العنوان والوصف بكل لغة. العربية إلزامية والباقي اختياري." />
@@ -1393,7 +1393,9 @@ export default function AdminContentPage() {
           <StorySectionHeader number={bookSectionNumber('availability')} title="التوفّر والأسعار" hint="اختر ما تبيعه: نسخة ورقية فقط، نسخة PDF فقط، أو الاثنتين معًا." />
           <div className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50/40 p-4 sm:p-5">
             <label className="block text-sm font-semibold">التوفّر<select
-              disabled={bookDraftLocked}
+              name="availabilityMode"
+              data-field="availabilityMode"
+              disabled={bookDraftLocked || isEditorBookForm}
               value={bookForm.availabilityMode}
               onChange={(event) => {
                 const mode = event.target.value as AvailabilityMode;

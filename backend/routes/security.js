@@ -2,6 +2,7 @@ const router = require('express').Router();
 const { Op } = require('sequelize');
 const { SecurityEvent, User } = require('../models');
 const { authenticate, allowRoles } = require('../middleware/authorization');
+const { sanitizeMetadata } = require('../utils/securityEvents');
 
 const admins = [authenticate, allowRoles('ADMIN', 'SUPER_ADMIN')];
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
@@ -70,7 +71,7 @@ router.get('/admin/security-events', ...admins, async (req, res, next) => {
         method: event.method,
         ip: event.ip,
         createdAt: event.createdAt,
-        metadata: event.metadata,
+        metadata: sanitizeMetadata(event.metadata),
         user: event.user ? {
           id: event.user.id,
           name: `${event.user.firstName} ${event.user.lastName}`.trim(),

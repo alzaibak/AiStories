@@ -2,6 +2,7 @@ import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import fs from "node:fs";
 import path from "path";
+import { rewriteCspHeadersFile } from "./scripts/csp-headers.mjs";
 
 /*
  * `VITE_API_URL` est compilée dans le bundle : sans elle, l'ancien repli de
@@ -61,6 +62,19 @@ const removeAdminOnlySources: Plugin = {
   },
 };
 
+/*
+ * L'origine de l'API dans la CSP est un jeton remplacé au build : la même
+ * source sert le développement, la préproduction et la production sans
+ * modifier les fichiers à la main.
+ */
+const renderCspOrigins: Plugin = {
+  name: "render-csp-origins",
+  apply: "build",
+  closeBundle() {
+    rewriteCspHeadersFile(path.resolve(__dirname, "dist", "_headers"));
+  },
+};
+
 export default defineConfig(() => ({
   server: {
     host: "127.0.0.1",
@@ -80,7 +94,7 @@ export default defineConfig(() => ({
       overlay: false,
     },
   },
-  plugins: [react(), removeAdminOnlySources, requireApiUrl],
+  plugins: [react(), removeAdminOnlySources, renderCspOrigins, requireApiUrl],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

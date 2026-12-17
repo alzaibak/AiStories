@@ -176,7 +176,7 @@ Aucun cas de BOLA/IDOR, de BFLA, d'accès depuis un compte suspendu ni de SSRF n
 
 - **SQL/NoSQL** : accès exclusivement via Sequelize, entrées validées par zod (`.strict()` sur les schémas sensibles, ex. `backend/routes/cart.js:27-40`). Aucun `sequelize.query` avec interpolation dans les routes ; les appels bruts sont dans `backend/migrations/` avec littéraux ou `replacements` (`backend/migrate.js:77`).
 - **Commandes système** : aucun `child_process`, `exec`, `spawn` ni `eval` dans le backend (recherche sur tout `backend/`).
-- **XSS** : aucun `dangerouslySetInnerHTML` dans `src/`. Le seul `innerHTML`/`document.write` est la fenêtre d'impression admin (`src/pages/stories/AdminMysteryBoxPages.tsx:2460`) et chaque interpolation passe par `escapeHtml`.
+- **XSS** : aucun `dangerouslySetInnerHTML`, `innerHTML` ni `document.write` dans `src/`. La fenêtre d'impression admin (`src/pages/stories/AdminMysteryBoxPages.tsx`) construit son contenu par nœuds DOM et `textContent`.
 - **Injection d'en-têtes e-mail** : `safeVariables` retire les retours à la ligne — `backend/utils/email.js:64-69` ; les adresses destinataires proviennent de la base après validation zod (`backend/middleware/validation.js:9-16`).
 - **Injection dans les emails** : les corps de modèles sont rédigés par des admins ; les variables sont échappées par `textToEmailHtml`.
 

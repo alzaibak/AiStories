@@ -4308,8 +4308,16 @@ function rejectEditorBookFiles(req, res, next) {
 // prix à 0, aucun fichier PDF et aucune publication. Les champs envoyés par
 // le client sont conservés pour le contenu éditorial et écrasés pour le reste.
 const EDITOR_BOOK_SAFE_CREATE_VALUES = {
+  availabilityMode: 'digital_only',
+  currency: 'EUR',
   price: 0,
   digitalPrice: 0,
+  stockQuantity: null,
+  isReturnable: false,
+  returnWindowDays: null,
+  shippingCountries: [],
+  shippingFees: {},
+  shippingFreeOver: null,
   fileStorageKey: null,
   previewFileKey: null,
   bookFiles: null
@@ -4525,11 +4533,19 @@ router.post('/admin/content/media', ...contentEditors, validateBody(schemas.medi
         code: 'ADMIN_ROLE_REQUIRED'
       });
     }
+    if (!isAdministrator(req.user) && (req.body.mediaType === 'ebook' || req.body.bookId)) {
+      return res.status(403).json({
+        message: 'La gestion des médias d’un livre (ebook compris) est réservée aux administrateurs.',
+        code: 'ADMIN_ROLE_REQUIRED'
+      });
+    }
+    let targetStoryId = req.body.storyId || null;
     if (req.body.partId) {
       const part = await StoryPart.findByPk(req.body.partId);
       if (!part || req.body.storyId && part.storyId !== req.body.storyId) {
         return res.status(400).json({ message: 'La partie sélectionnée ne correspond pas à l’histoire indiquée.' });
       }
+      targetStoryId = targetStoryId || part.storyId;
     }
     if (req.body.storyId && !await Story.findByPk(req.body.storyId)) {
       return res.status(400).json({ message: 'Histoire introuvable.' });
@@ -4542,6 +4558,16 @@ router.post('/admin/content/media', ...contentEditors, validateBody(schemas.medi
       }
     }
     const media = await MediaAsset.create({ ...req.body, uploadedBy: req.user.id });
+    // Un média ajouté par un éditeur à une histoire publiée exige une nouvelle
+    // validation avant d’être visible des lecteurs.
+    if (!isAdministrator(req.user) && targetStoryId) {
+      const story = await Story.findByPk(targetStoryId);
+      if (story?.status === 'published') {
+        story.status = 'in_review';
+        story.approvedAt = null;
+        await story.save();
+      }
+    }
     await recordAudit(req, 'CREATE_MEDIA_ASSET', 'MediaAsset', media.id);
     res.status(201).json(media);
   } catch (error) {
@@ -4551,9 +4577,9 @@ router.post('/admin/content/media', ...contentEditors, validateBody(schemas.medi
 
 router.post('/admin/content/media/upload-url', ...contentEditors, validateBody(schemas.mediaUploadSchema), async (req, res, next) => {
   try {
-    if (req.body.mediaType === 'ebook' && req.body.bookId && !isAdministrator(req.user)) {
+    if (req.body.bookId && !isAdministrator(req.user)) {
       return res.status(403).json({
-        message: 'Le remplacement du PDF d’un livre est réservé aux administrateurs.',
+        message: 'La gestion des médias d’un livre (PDF compris) est réservée aux administrateurs.',
         code: 'ADMIN_ROLE_REQUIRED'
       });
     }

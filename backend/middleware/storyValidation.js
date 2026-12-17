@@ -374,9 +374,13 @@ const mediaSchema = z.object({
   fileName: z.string().trim().min(1).max(255),
   storageKey: z.string().trim().min(1).max(1024).nullable().optional(),
   externalUrl: optionalMediaUrl,
-  mimeType: z.string().max(150).nullable().optional(),
+  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'video/mp4', 'video/webm']).nullable().optional(),
   depictionPolicyConfirmed: z.literal(true),
-  metadata: z.record(z.string(), z.unknown()).optional()
+  // Métadonnées éditoriales connues uniquement : les clés internes d’un dépôt
+  // (uploadPending, uploadKey) sont posées par le serveur, jamais par le client.
+  metadata: z.object({
+    altText: optionalLocalizedValue(1000).optional()
+  }).strict().optional()
 }).refine((value) => value.storageKey || value.externalUrl, {
   message: 'Un fichier doit être associé à une clé de stockage ou à une URL externe.'
 });

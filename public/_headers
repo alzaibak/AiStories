@@ -2,9 +2,12 @@
 # Format Netlify / Cloudflare Pages : bloc « motif d'URL » puis « Nom: valeur ».
 # Référence : docs/securite-http.md § 3.4.
 #
-# Remplacer https://api.dipahnt.fr par l'origine réelle de l'API (et ajouter le
-# domaine CDN éventuel). La CSP est appliquée : une origine erronée bloque la
-# ressource concernée et produit un rapport de violation.
+# L'origine de l'API est le jeton __API_ORIGIN__, remplacé au build par
+# scripts/csp-headers.mjs depuis API_PUBLIC_URL, PUBLIC_MEDIA_BASE_URL ou
+# VITE_API_URL (repli : https://api.dipahnt.fr). Ajoutez le domaine CDN
+# éventuel dans MEDIA_ALLOWED_ORIGINS côté API et dans la CSP si nécessaire.
+# La CSP est appliquée : une origine erronée bloque la ressource concernée et
+# produit un rapport de violation.
 
 /*
   Strict-Transport-Security: max-age=31536000; includeSubDomains
@@ -13,7 +16,7 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), payment=(self), interest-cohort=()
   Cross-Origin-Opener-Policy: same-origin
   X-Frame-Options: DENY
-  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' https://js.stripe.com https://*.js.stripe.com https://checkout.stripe.com; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://api.dipahnt.fr; font-src 'self'; connect-src 'self' https://api.dipahnt.fr https://api.stripe.com https://checkout.stripe.com https://link.com https://*.link.com; media-src 'self' blob: https://api.dipahnt.fr; frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://checkout.stripe.com https://link.com https://*.link.com; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests; report-uri https://api.dipahnt.fr/api/v1/csp-report
+  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' https://js.stripe.com https://*.js.stripe.com https://checkout.stripe.com; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: __API_ORIGIN__; font-src 'self'; connect-src 'self' __API_ORIGIN__ https://api.stripe.com https://checkout.stripe.com https://link.com https://*.link.com; media-src 'self' blob: __API_ORIGIN__; frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://checkout.stripe.com https://link.com https://*.link.com; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests; report-uri __API_ORIGIN__/api/v1/csp-report
 
 # Pages privées : signal porté par l'en-tête, pas par robots.txt. Un chemin
 # interdit dans robots.txt n'est jamais exploré, donc un noindex n'y serait pas
@@ -69,6 +72,6 @@
 #     js.stripe.com, *.js.stripe.com, hooks.stripe.com, checkout.stripe.com,
 #     api.stripe.com et link.com sont autorisés. Les images et sous-titres
 #     sont validés côté serveur contre les origines média autorisées :
-#     `img-src` et `media-src` listent donc `https://api.dipahnt.fr` sans
-#     wildcard `https:`. Ajoutez ici l'origine d'un CDN éventuel
+#     `img-src` et `media-src` listent donc l'origine API sans wildcard `https:`.
+#     Ajoutez ici l'origine d'un CDN éventuel
 #     (`PUBLIC_MEDIA_BASE_URL` ou `MEDIA_ALLOWED_ORIGINS`).

@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react-swc';
 import fs from 'node:fs';
 import path from 'path';
+import { rewriteCspHeadersFile } from './scripts/csp-headers.mjs';
 
 const adminHtmlFallback: Plugin = {
   name: 'admin-html-fallback',
@@ -46,6 +47,7 @@ const adminSecurityFiles: Plugin = {
     };
     install('public/_headers.admin', '_headers');
     install('public/robots.admin.txt', 'robots.txt');
+    rewriteCspHeadersFile(path.join(outDir, '_headers'));
 
     /*
      * Liste blanche de la sortie admin — tout le reste est supprimé :
