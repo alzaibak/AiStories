@@ -8,7 +8,7 @@ import {
   Trash2,
   Upload
 } from 'lucide-react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { useStoryAuth } from '@/contexts/StoryAuthContext';
 import { useAdminLanguage } from '@/hooks/useLanguage';
@@ -183,6 +183,16 @@ const COPY: Record<SiteLanguage, DocumentCopy> = {
 
 const ENTITY_TYPES: EntityType[] = ['order', 'return', 'customer'];
 
+function parseUrlEntityType(value: string | null): EntityType | null {
+  const normalized = String(value || '').trim().toLowerCase();
+  return ENTITY_TYPES.includes(normalized as EntityType) ? normalized as EntityType : null;
+}
+
+function parseUrlEntityId(value: string | null): string {
+  const normalized = String(value || '').trim();
+  return /^[1-9]\d*$/.test(normalized) ? normalized : '';
+}
+
 function formatFileSize(bytes: number) {
   const units = ['B', 'KB', 'MB', 'GB'];
   let value = Math.max(0, Number(bytes) || 0);
@@ -205,14 +215,18 @@ export default function AdminDocumentsPage() {
   const language = useAdminLanguage();
   const copy = COPY[language];
   const { user, isLoading } = useStoryAuth();
+  const [searchParams] = useSearchParams();
+  const urlEntityType = parseUrlEntityType(searchParams.get('entityType') || searchParams.get('type'));
+  const urlEntityId = parseUrlEntityId(searchParams.get('entityId') || searchParams.get('targetId'));
+  const previousUrlTypeRef = useRef<EntityType | null>(urlEntityType);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [entityType, setEntityType] = useState<EntityType>('order');
+  const [entityType, setEntityType] = useState<EntityType>(urlEntityType || 'order');
   const [targets, setTargets] = useState<TargetOption[]>([]);
   const [targetsLoading, setTargetsLoading] = useState(true);
   const [targetsError, setTargetsError] = useState<string | null>(null);
   const [targetsKey, setTargetsKey] = useState(0);
   const [targetQuery, setTargetQuery] = useState('');
-  const [selectedTargetId, setSelectedTargetId] = useState('');
+  const [selectedTargetId, setSelectedTargetId] = useState(urlEntityId);
   const [documents, setDocuments] = useState<PrivateDocumentRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -224,6 +238,23 @@ export default function AdminDocumentsPage() {
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const canAccess = Boolean(user && ['ADMIN', 'SUPER_ADMIN'].includes(user.role));
+
+  useEffect(() => {
+    if (urlEntityType && urlEntityType !== previousUrlTypeRef.current) {
+      previousUrlTypeRef.current = urlEntityType;
+      setEntityType(urlEntityType);
+      setSelectedTargetId(urlEntityId);
+      setTargetQuery('');
+      setSelectedFile(null);
+      setError(null);
+      setNotice(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+    if (urlEntityType) previousUrlTypeRef.current = urlEntityType;
+    if (urlEntityId) setSelectedTargetId(urlEntityId);
+    else if (urlEntityType) setSelectedTargetId('');
+  }, [urlEntityId, urlEntityType]);
 
   useEffect(() => {
     if (!canAccess) return;
@@ -275,7 +306,8 @@ export default function AdminDocumentsPage() {
     );
   }, [targetQuery, targets]);
 
-  const selectedTarget = targets.find((target) => String(target.id) === selectedTargetId) || null;
+  const selectedTarget = targets.find((target) => String(target.id) === selectedTargetId)
+    || (selectedTargetId ? { id: Number(selectedTargetId), label: `${copy.targetFallback} #${selectedTargetId}` } : null);
   const targetOptions = selectedTarget && !visibleTargets.some((target) => target.id === selectedTarget.id)
     ? [selectedTarget, ...visibleTargets]
     : visibleTargets;

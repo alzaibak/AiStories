@@ -1594,7 +1594,10 @@ export function AdminStoreOrdersPage() {
         return <article key={order.id} className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div><h2 className="font-semibold text-brand-ink">طلب رقم {order.id} · {formatPrice(order.total, order.currency, language)}</h2><p className="mt-1 text-sm text-ink-muted">{order.customer?.firstName} {order.customer?.lastName} · {order.customer?.email}</p><p className="mt-1 text-xs text-ink-muted">{new Date(order.createdAt).toLocaleDateString(language)}</p></div>
-            <span className="rounded-full bg-gold-soft px-3 py-1 text-xs font-semibold text-gold-ink">{fulfillmentLabels[order.fulfillmentStatus]}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <RouterLink to={`/${language}/admin/documents?entityType=order&entityId=${order.id}`} className="rounded-full border border-line px-3 py-1 text-xs font-semibold text-brand-ink">{t('المستندات', language)}</RouterLink>
+              <span className="rounded-full bg-gold-soft px-3 py-1 text-xs font-semibold text-gold-ink">{fulfillmentLabels[order.fulfillmentStatus]}</span>
+            </div>
           </div>
           <ul className="mt-4 list-inside list-disc text-sm text-ink">{order.items.map((item, index) => <li key={`${order.id}-${index}`}>{item.title} × {item.quantity}</li>)}</ul>
           {order.shippingAddress && <div className="mt-4 rounded-xl bg-surface-soft p-4 text-sm leading-7 text-ink"><p className="font-semibold text-brand-ink">{order.shippingAddress.name} · {order.shippingAddress.phone}</p><p>{order.shippingAddress.line1}{order.shippingAddress.line2 ? `، ${order.shippingAddress.line2}` : ''}</p><p>{order.shippingAddress.postalCode} {order.shippingAddress.city}، {order.shippingAddress.country}</p></div>}

@@ -362,6 +362,7 @@ export function AdminReturnsPage() {
             <th className="px-3 py-3 font-bold">{t('تاريخ الطلب', language)}</th>
             <th className="px-3 py-3 font-bold">{t('مهلة الإرسال', language)}</th>
             <th className="px-3 py-3 font-bold">{t('المبلغ', language)}</th>
+            <th className="px-3 py-3 font-bold">{t('المستندات', language)}</th>
           </tr></thead>
           <tbody className="divide-y divide-slate-100">
             {data.returns.map((item) => <tr key={item.id}>
@@ -376,6 +377,7 @@ export function AdminReturnsPage() {
               <td className="px-3 py-4 text-xs text-slate-600">{formatDate(item.requestedAt, language)}</td>
               <td className="px-3 py-4 text-xs text-slate-600">{formatDate(item.shipBackDeadline, language)}</td>
               <td className="px-3 py-4 font-semibold tabular-nums">{money(item.refundAmount, item.currency, language)}</td>
+              <td className="px-3 py-4"><Link to={`/${locale}/admin/documents?entityType=return&entityId=${item.id}`} className="font-bold text-emerald-800 underline">{t('المستندات', language)}</Link></td>
             </tr>)}
           </tbody>
         </table>
@@ -490,6 +492,7 @@ export function AdminReturnDetailPage() {
         <p className="mt-1 text-sm text-slate-600">{t('الطلب', language)} {record.orderId ? `#${record.orderId}` : `BOX-${record.mysteryBoxPurchaseId}`} · {formatDate(record.requestedAt, language)}</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        <Link to={`/${locale}/admin/documents?entityType=return&entityId=${record.id}`} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-emerald-800">{t('المستندات', language)}</Link>
         <StatusBadge status={record.status} language={language} />
         <button type="button" onClick={() => setReloadKey((value) => value + 1)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold"><RefreshCw size={15} /></button>
       </div>
