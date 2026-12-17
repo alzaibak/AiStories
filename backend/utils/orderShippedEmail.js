@@ -27,18 +27,26 @@ function shippingAddressText(order, language) {
   ].filter(Boolean).join(', ') || copy.digital;
 }
 
+function formatOrderItems(items, currency) {
+  return items.length
+    ? items.map((item) => `• ${item.titleSnapshot} ×${item.quantity} — ${(Number(item.unitPrice) * Number(item.quantity)).toFixed(2)} ${currency}`).join('\n')
+    : '—';
+}
+
+function orderPaymentLine(order, language) {
+  const copy = ORDER_EMAIL_COPY[language] || ORDER_EMAIL_COPY.fr;
+  return order.paymentProvider === 'paypal' ? copy.paypal : copy.card;
+}
+
 async function orderEmailVariables(order, language) {
   const items = await StoreOrderItem.findAll({
     where: { orderId: order.id },
     order: [['id', 'ASC']]
   });
-  const copy = ORDER_EMAIL_COPY[language] || ORDER_EMAIL_COPY.fr;
   return {
-    items: items.length
-      ? items.map((item) => `• ${item.titleSnapshot} ×${item.quantity} — ${(Number(item.unitPrice) * Number(item.quantity)).toFixed(2)} ${order.currency}`).join('\n')
-      : '—',
+    items: formatOrderItems(items, order.currency),
     shippingAddress: shippingAddressText(order, language),
-    paymentLine: order.paymentProvider === 'paypal' ? copy.paypal : copy.card
+    paymentLine: orderPaymentLine(order, language)
   };
 }
 
@@ -140,6 +148,10 @@ async function getShippedEmailStatuses(orders) {
 }
 
 module.exports = {
+  orderActionUrl,
+  shippingAddressText,
+  formatOrderItems,
+  orderPaymentLine,
   orderEmailVariables,
   shippedEmailDedupeKey,
   serializeShippedEmail,

@@ -3,6 +3,7 @@ import { useStoryAuth } from '@/contexts/StoryAuthContext';
 import { api } from '@/lib/api';
 import { useAdminLanguage } from '@/hooks/useLanguage';
 import { SITE_LANGUAGES, translateText as t, type SiteLanguage } from '@/lib/localization';
+import { OrderShippedEmailPreview } from './AdminOrderShippedEmailPreview';
 
 type Language = SiteLanguage;
 const languages: Language[] = SITE_LANGUAGES;
@@ -810,6 +811,7 @@ export function AdminEmailTemplatesPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [previewRefresh, setPreviewRefresh] = useState(0);
 
   const load = useCallback(async () => {
     const [result, log] = await Promise.all([
@@ -849,6 +851,7 @@ export function AdminEmailTemplatesPage() {
       setEditingId(null);
       setNotice(t(editingId ? 'تم تحديث النموذج.' : 'تم إنشاء النموذج.', language));
       await load();
+      setPreviewRefresh((value) => value + 1);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t('تعذر حفظ النموذج.', language));
     } finally {
@@ -862,6 +865,7 @@ export function AdminEmailTemplatesPage() {
     try {
       await api.patch(`/admin/system/email-templates/${template.id}`, { isActive: !template.isActive });
       await load();
+      setPreviewRefresh((value) => value + 1);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t('تعذر تحديث حالة النموذج.', language));
     } finally {
@@ -874,8 +878,10 @@ export function AdminEmailTemplatesPage() {
     setError(null);
     setNotice(null);
     try {
-      const result = await api.post<{ email: string }>(`/admin/system/email-templates/${template.id}/test`, { language });
-      setNotice(`${t('تم إرسال رسالة الاختبار إلى', language)} ${result.email}`);
+      const result = await api.post<{ email: string; fakeOrderId?: string }>(`/admin/system/email-templates/${template.id}/test`, { language });
+      setNotice(result.fakeOrderId
+        ? `${t('تم إرسال رسالة اختبار بطلب وهمي', language)}: ${result.email} (${result.fakeOrderId})`
+        : `${t('تم إرسال رسالة الاختبار إلى', language)} ${result.email}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t('تعذر إرسال رسالة الاختبار.', language));
     } finally {
@@ -898,6 +904,7 @@ export function AdminEmailTemplatesPage() {
 
   if (!user || !['ADMIN', 'SUPER_ADMIN'].includes(user.role)) return <AdminPage title="التذكيرات والقوالب"><AccessDenied /></AdminPage>;
   return <AdminPage title="التذكيرات والقوالب">
+    <OrderShippedEmailPreview language={language} adminEmail={user.email} refreshKey={previewRefresh} editingSavedTemplate={Boolean(editingId && code === 'order_shipped')} />
     <form onSubmit={save} className={`${cardClass} grid gap-4 md:grid-cols-2`}>
       <label className="text-sm font-semibold">{t('رمز النموذج', language)}<input required pattern="[a-z0-9_-]+" value={code} disabled={Boolean(editingId)} onChange={(event) => setCode(event.target.value)} dir="ltr" className={fieldClass} /></label>
       <div className="flex gap-2 border-b">{languages.map((value) => <button key={value} type="button" onClick={() => setActiveLanguage(value)} className={`border-b-2 px-3 py-2 font-bold ${activeLanguage === value ? 'border-emerald-800' : 'border-transparent'}`}>{value.toUpperCase()}</button>)}</div>
@@ -908,7 +915,7 @@ export function AdminEmailTemplatesPage() {
     <button type="button" disabled={busy} onClick={() => void processReminders()} className="rounded-full border border-emerald-900 px-5 py-2.5 font-bold text-emerald-900 disabled:opacity-50">{t('معالجة التذكيرات المستحقة الآن', language)}</button>
     {error && <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-800">{error}</p>}
     {notice && <p role="status" className="rounded-xl bg-emerald-50 p-4 text-emerald-900">{notice}</p>}
-    <div className="space-y-3">{templates.map((template) => <article key={template.id} className={`${cardClass} flex flex-wrap items-center justify-between gap-3`}><div><h2 className="font-bold">{template.code}</h2><p className="text-sm text-slate-500">{template.translations?.[language]?.subject || template.translations?.ar?.subject}</p><p className="text-xs text-slate-500">{t(template.isActive ? 'نشط' : 'متوقف', language)}</p></div><div className="flex gap-2"><button disabled={busy} onClick={() => editTemplate(template)} className="rounded-lg border px-4 py-2 text-sm font-bold">{t('تعديل', language)}</button><button disabled={busy} onClick={() => void toggleTemplate(template)} className="rounded-lg border px-4 py-2 text-sm font-bold">{t(template.isActive ? 'إيقاف' : 'تفعيل', language)}</button><button disabled={busy} onClick={() => void testSend(template)} className="rounded-lg border px-4 py-2 text-sm font-bold">{t('إرسال رسالة اختبار', language)}</button></div></article>)}</div>
+    <div className="space-y-3">{templates.map((template) => <article key={template.id} className={`${cardClass} flex flex-wrap items-center justify-between gap-3`}><div><h2 className="font-bold">{template.code}</h2><p className="text-sm text-slate-500">{template.translations?.[language]?.subject || template.translations?.ar?.subject}</p><p className="text-xs text-slate-500">{t(template.isActive ? 'نشط' : 'متوقف', language)}</p></div><div className="flex gap-2"><button disabled={busy} onClick={() => editTemplate(template)} className="rounded-lg border px-4 py-2 text-sm font-bold">{t('تعديل', language)}</button><button disabled={busy} onClick={() => void toggleTemplate(template)} className="rounded-lg border px-4 py-2 text-sm font-bold">{t(template.isActive ? 'إيقاف' : 'تفعيل', language)}</button><button disabled={busy} onClick={() => void testSend(template)} className="rounded-lg border px-4 py-2 text-sm font-bold">{t(template.code === 'order_shipped' ? 'إرسال اختبار بطلب وهمي' : 'إرسال رسالة اختبار', language)}</button></div></article>)}</div>
     <Pager page={page} total={total} onPage={setPage} language={language} />
     <section className={`${cardClass} overflow-x-auto`}>
       <h2 className="mb-3 text-lg font-bold">{t('سجل آخر الرسائل', language)}</h2>

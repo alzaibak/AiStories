@@ -116,6 +116,11 @@ const { recordAudit } = require('../utils/audit');
 const { requestedLanguage, localizeFields } = require('../utils/contentLocalization');
 const { slugFromLocalized } = require('../utils/slug');
 const { deliverEmail, composeTemplateMessage } = require('../utils/email');
+const {
+  buildOrderShippedPreview,
+  buildOrderShippedTestSend,
+  resolveTemplateLanguage
+} = require('../utils/orderShippedPreview');
 const { processDueReminders } = require('../utils/reminders');
 const { enqueueTemplateEmails } = require('../utils/emailQueue');
 const { createNotification, FAMILIES } = require('../utils/notifications');
@@ -2499,6 +2504,20 @@ router.get('/admin/system/email-templates', authenticate, allowRoles('ADMIN', 'S
   }
 });
 
+router.get('/admin/system/email-templates/order-shipped/preview', authenticate, allowRoles('ADMIN', 'SUPER_ADMIN'), async (req, res, next) => {
+  try {
+    const template = await EmailTemplate.findOne({ where: { code: 'order_shipped' } });
+    if (!template) return res.status(404).json({ message: 'Modèle de courriel order_shipped introuvable.' });
+    const language = requestedLanguage(req.query.language || req.user.language);
+    const preview = buildOrderShippedPreview({ template, language });
+    if (!preview) return res.status(409).json({ message: 'Le modèle ne contient pas de texte pour cette langue.' });
+    res.set('Cache-Control', 'private, no-store');
+    res.json(preview);
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.post('/admin/system/email-templates', authenticate, allowRoles('ADMIN', 'SUPER_ADMIN'), validateBody(schemas.emailTemplateSchema), async (req, res, next) => {
   try {
     const [template, created] = await EmailTemplate.findOrCreate({
@@ -2529,14 +2548,27 @@ router.post('/admin/system/email-templates/:id/test', authenticate, allowRoles('
   try {
     const template = await EmailTemplate.findByPk(parseId(req.params.id, 'Modèle'));
     if (!template) return res.status(404).json({ message: 'Modèle de courriel introuvable.' });
-    const language = requestedLanguage(req.body.language || req.user.language);
-    const content = template.translations?.[language] || template.translations?.ar;
-    if (!content?.subject || !content?.body) return res.status(409).json({ message: 'Le modèle ne contient pas de texte pour cette langue.' });
-    const message = composeTemplateMessage({
-      template,
-      templateCode: template.code,
-      language,
-      variables: {
+    const requested = requestedLanguage(req.body.language || req.user.language);
+    let message;
+    let attachments = [];
+    let fakeOrder = null;
+    if (template.code === 'order_shipped') {
+      const result = await buildOrderShippedTestSend({ template, language: requested });
+      if (!result) return res.status(409).json({ message: 'Le modèle ne contient pas de texte pour cette langue.' });
+      if (result.missingVariables.length) {
+        return res.status(409).json({
+          message: `Variables manquantes dans le modèle : ${result.missingVariables.map((name) => `{{${name}}}`).join(', ')}.`,
+          code: 'TEMPLATE_VARIABLES_MISSING',
+          missingVariables: result.missingVariables
+        });
+      }
+      message = result.message;
+      attachments = result.attachments;
+      fakeOrder = result.fakeOrder;
+    } else {
+      const resolved = resolveTemplateLanguage(template, requested);
+      if (!resolved.content) return res.status(409).json({ message: 'Le modèle ne contient pas de texte pour cette langue.' });
+      const variables = {
         firstName: req.user.firstName,
         lastName: req.user.lastName,
         email: req.user.email,
@@ -2554,9 +2586,15 @@ router.post('/admin/system/email-templates/:id/test', authenticate, allowRoles('
         invoiceNumber: 'TEST-0000',
         periodEnd: new Date().toISOString().slice(0, 10),
         actionUrl: (process.env.CLIENT_URL || process.env.CLIENT_DOMAIN || 'http://localhost:8080').split(',')[0].trim()
-      }
-    });
-    if (!message) return res.status(409).json({ message: 'Le modèle ne contient pas de texte pour cette langue.' });
+      };
+      message = composeTemplateMessage({
+        template,
+        templateCode: template.code,
+        language: resolved.language,
+        variables
+      });
+      if (!message) return res.status(409).json({ message: 'Le modèle ne contient pas de texte pour cette langue.' });
+    }
     await deliverEmail({
       to: req.user.email,
       subject: `[TEST] ${message.subject}`,
@@ -2564,9 +2602,14 @@ router.post('/admin/system/email-templates/:id/test', authenticate, allowRoles('
       text: message.text,
       purpose: `template-test:${template.code}`,
       templateCode: template.code,
-      userId: req.user.id
+      userId: req.user.id,
+      attachments
     });
-    res.json({ sent: true, email: req.user.email });
+    res.json({
+      sent: true,
+      email: req.user.email,
+      ...(fakeOrder ? { fakeOrderId: fakeOrder.orderId, attachmentCount: attachments.length } : {})
+    });
   } catch (error) {
     next(error);
   }

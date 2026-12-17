@@ -465,5 +465,7 @@ module.exports = {
   getOrCreateOrderInvoice,
   invoiceNumberFor,
   orderConfirmationAttachment,
-  renderInvoicePdf
+  renderInvoicePdf,
+  textRuns,
+  wrap
 };
