@@ -370,6 +370,7 @@ app.use('/api/v1', require('./routes/documents').router);
 app.use('/api/v1', require('./routes/twoFactor'));
 app.use('/api/v1', require('./routes/roleAuthentication'));
 app.use('/api/v1', require('./routes/cart'));
+app.use('/api/v1', require('./routes/orderEmails').router);
 app.use('/api/v1', paymentRoutes.router);
 app.use('/api/v1', require('./routes/mysteryBox'));
 app.use('/api/v1', require('./routes/returns'));

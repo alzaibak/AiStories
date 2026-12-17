@@ -1476,12 +1476,21 @@ type AdminSubscription = ReaderSubscription & {
   user: { id: number; firstName: string; lastName: string; email: string };
 };
 
+type ShippedEmailState = {
+  status: 'pending' | 'sent' | 'failed';
+  attempts: number;
+  scheduledAt: string | null;
+  sentAt: string | null;
+  updatedAt: string | null;
+};
+
 type AdminStoreOrder = {
   id: number;
   currency: string;
   total: number | string;
   createdAt: string;
   fulfillmentStatus: 'unfulfilled' | 'processing' | 'shipped' | 'delivered';
+  shippedAt?: string | null;
   trackingNumber: string | null;
   shippingAddress: {
     name: string;
@@ -1511,6 +1520,60 @@ const fulfillmentLabels: Record<AdminStoreOrder['fulfillmentStatus'], string> = 
 };
 const fulfillmentOrder: AdminStoreOrder['fulfillmentStatus'][] = ['unfulfilled', 'processing', 'shipped', 'delivered'];
 
+const shippedEmailLabels: Record<SiteLanguage, {
+  title: string;
+  pending: string;
+  sent: string;
+  failed: string;
+  none: string;
+  resend: string;
+  resending: string;
+  sentAt: string;
+  attempts: string;
+  queuedNotice: string;
+  resendError: string;
+}> = {
+  ar: {
+    title: 'بريد الشحن',
+    pending: 'في الانتظار',
+    sent: 'تم الإرسال',
+    failed: 'فشل',
+    none: 'لم يُرسل',
+    resend: 'إعادة إرسال البريد',
+    resending: 'جارٍ الإرسال…',
+    sentAt: 'أُرسل في',
+    attempts: 'المحاولات',
+    queuedNotice: 'تمت جدولة إعادة إرسال بريد الشحن للطلب رقم {id}.',
+    resendError: 'تعذر إعادة إرسال بريد الشحن.'
+  },
+  en: {
+    title: 'Shipping email',
+    pending: 'Pending',
+    sent: 'Sent',
+    failed: 'Failed',
+    none: 'Not queued',
+    resend: 'Resend email',
+    resending: 'Resending…',
+    sentAt: 'Sent on',
+    attempts: 'Attempts',
+    queuedNotice: 'Shipping email resend queued for order #{id}.',
+    resendError: 'Could not resend the shipping email.'
+  },
+  fr: {
+    title: 'E-mail d’expédition',
+    pending: 'En attente',
+    sent: 'Envoyé',
+    failed: 'Échec',
+    none: 'Non envoyé',
+    resend: 'Renvoyer l’e-mail',
+    resending: 'Renvoi…',
+    sentAt: 'Envoyé le',
+    attempts: 'Tentatives',
+    queuedNotice: 'Renvoi de l’e-mail d’expédition mis en file pour la commande #{id}.',
+    resendError: 'Impossible de renvoyer l’e-mail d’expédition.'
+  }
+};
+
 export function AdminStoreOrdersPage() {
   const language = useSiteLanguage();
   const { user, isLoading } = useStoryAuth();
@@ -1521,7 +1584,28 @@ export function AdminStoreOrdersPage() {
   const [drafts, setDrafts] = useState<Record<number, { fulfillmentStatus: AdminStoreOrder['fulfillmentStatus']; trackingNumber: string }>>({});
   const [grantDrafts, setGrantDrafts] = useState<Record<number, { orderItemId: number | null; reason: string }>>({});
   const [grantBusyId, setGrantBusyId] = useState<number | null>(null);
+  const [shippedEmails, setShippedEmails] = useState<Record<number, ShippedEmailState | null>>({});
+  const [resendingEmailId, setResendingEmailId] = useState<number | null>(null);
   const { data: orders, loading, error: loadError } = useRemote<{ items: AdminStoreOrder[] }>(`/admin/store-orders?refresh=${reloadKey}`);
+  const orderIds = (orders?.items || []).map((order) => order.id).join(',');
+  const canManageOrders = Boolean(user && ['ADMIN', 'SUPER_ADMIN'].includes(user.role));
+
+  useEffect(() => {
+    if (!canManageOrders) return;
+    if (!orderIds) {
+      setShippedEmails({});
+      return;
+    }
+    let active = true;
+    api.get<{ statuses: Record<string, ShippedEmailState | null> }>(
+      `/admin/store-orders/shipped-email-statuses?orderIds=${encodeURIComponent(orderIds)}`
+    ).then((response) => {
+      if (active) setShippedEmails((response?.statuses || {}) as Record<number, ShippedEmailState | null>);
+    }).catch(() => {
+      if (active) setShippedEmails({});
+    });
+    return () => { active = false; };
+  }, [canManageOrders, orderIds, reloadKey]);
 
   if (isLoading) return translateTree(<main className="p-8"><LoadingState /></main>, language);
   if (!user) return <Navigate to={`/${language}/admin/login`} replace />;
@@ -1546,6 +1630,26 @@ export function AdminStoreOrdersPage() {
       setError(caught instanceof Error ? caught.message : 'تعذر تحديث الطلب.');
     } finally {
       setBusyId(null);
+    }
+  }
+
+  async function resendShippedEmail(order: AdminStoreOrder) {
+    setResendingEmailId(order.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const response = await api.post<{ orderId: number; queued: boolean; shippedEmail: ShippedEmailState | null }>(
+        `/admin/store-orders/${order.id}/resend-shipped-email`,
+        {}
+      );
+      const nextState = response?.shippedEmail || null;
+      setShippedEmails((value) => ({ ...value, [order.id]: nextState }));
+      setNotice(shippedEmailLabels[language].queuedNotice.replace('{id}', String(order.id)));
+      setReloadKey((value) => value + 1);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : shippedEmailLabels[language].resendError);
+    } finally {
+      setResendingEmailId(null);
     }
   }
 
@@ -1591,6 +1695,18 @@ export function AdminStoreOrdersPage() {
         const grantableItems = ebookItems.filter((item) => !activeItemIds.has(item.id));
         const grantDraft = grantDrafts[order.id] || { orderItemId: null, reason: '' };
         const grantItemId = grantDraft.orderItemId || grantableItems[0]?.id || null;
+        const shippedEmail = shippedEmails[order.id] || null;
+        const canResendShippedEmail = Boolean(order.shippedAt) || ['shipped', 'delivered'].includes(order.fulfillmentStatus);
+        const showShippedEmail = canResendShippedEmail || Boolean(shippedEmail);
+        const shippingCopy = shippedEmailLabels[language];
+        const shippingStatusLabel = shippedEmail?.status === 'sent' ? shippingCopy.sent
+          : shippedEmail?.status === 'pending' ? shippingCopy.pending
+            : shippedEmail?.status === 'failed' ? shippingCopy.failed
+              : shippingCopy.none;
+        const shippingStatusTone = shippedEmail?.status === 'sent' ? 'bg-brand-soft text-brand-ink'
+          : shippedEmail?.status === 'pending' ? 'bg-gold-soft text-gold-ink'
+            : shippedEmail?.status === 'failed' ? 'bg-red-50 text-red-700'
+              : 'border border-line bg-surface text-ink-muted';
         return <article key={order.id} className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div><h2 className="font-semibold text-brand-ink">طلب رقم {order.id} · {formatPrice(order.total, order.currency, language)}</h2><p className="mt-1 text-sm text-ink-muted">{order.customer?.firstName} {order.customer?.lastName} · {order.customer?.email}</p><p className="mt-1 text-xs text-ink-muted">{new Date(order.createdAt).toLocaleDateString(language)}</p></div>
@@ -1606,6 +1722,15 @@ export function AdminStoreOrdersPage() {
             <label className="min-w-52 flex-1 text-sm font-semibold text-ink">رقم التتبع<input dir="ltr" value={draft.trackingNumber} onChange={(event) => setDrafts((value) => ({ ...value, [order.id]: { ...draft, trackingNumber: event.target.value } }))} className="mt-1 block w-full rounded-xl border border-line px-3 py-2 text-left" /></label>
                           <button onClick={() => saveOrder(order)} disabled={busyId === order.id || (draft.fulfillmentStatus === order.fulfillmentStatus && draft.trackingNumber === (order.trackingNumber || ''))} className="rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-brand-on disabled:opacity-50">{busyId === order.id ? 'جارٍ الحفظ…' : 'حفظ التحديث'}</button>
           </div>
+          {showShippedEmail && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface-soft p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-semibold text-brand-ink">{shippingCopy.title}</span>
+              <span className={`rounded-full px-3 py-1 text-xs font-semibold ${shippingStatusTone}`}>{shippingStatusLabel}</span>
+              {shippedEmail?.status === 'sent' && shippedEmail.sentAt && <span className="text-xs text-ink-muted">{shippingCopy.sentAt} {new Date(shippedEmail.sentAt).toLocaleString(language)}</span>}
+              {shippedEmail && shippedEmail.status !== 'sent' && shippedEmail.attempts > 0 && <span className="text-xs text-ink-muted">{shippingCopy.attempts}: {shippedEmail.attempts}</span>}
+            </div>
+            {canResendShippedEmail && <button type="button" onClick={() => void resendShippedEmail(order)} disabled={resendingEmailId === order.id} className="rounded-full border border-line bg-surface px-4 py-2 text-sm font-semibold text-brand-ink disabled:opacity-50">{resendingEmailId === order.id ? shippingCopy.resending : shippingCopy.resend}</button>}
+          </div>}
           {!!grantableItems.length && <div className="mt-4 rounded-xl bg-surface-soft p-4">
             <p className="text-sm font-semibold text-brand-ink">منح حق تحميل يدوي</p>
             <p className="mt-1 text-xs text-ink-muted">للدفع الناجح الذي لم يُنشئ حق تحميل. السبب مطلوب ويُسجّل في التدقيق.</p>
