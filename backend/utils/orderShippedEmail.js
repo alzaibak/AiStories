@@ -140,6 +140,7 @@ async function getShippedEmailStatuses(orders) {
 }
 
 module.exports = {
+  orderEmailVariables,
   shippedEmailDedupeKey,
   serializeShippedEmail,
   resendShippedEmail,

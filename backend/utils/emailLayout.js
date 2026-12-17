@@ -73,6 +73,11 @@ const TEMPLATE_COPY = {
     en: { title: 'Order shipped', action: 'View my order' },
     ar: { title: 'تم شحن الطلب', action: 'عرض طلبي' }
   },
+  order_delivered: {
+    fr: { title: 'Commande livrée', action: 'Demander un retour' },
+    en: { title: 'Order delivered', action: 'Request a return' },
+    ar: { title: 'تم توصيل الطلب', action: 'طلب إرجاع' }
+  },
   subscription_renewal: {
     fr: { title: 'Abonnement renouvelé', action: 'Gérer mon abonnement' },
     en: { title: 'Subscription renewed', action: 'Manage my subscription' },

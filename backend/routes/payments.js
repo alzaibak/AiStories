@@ -63,6 +63,7 @@ const { localizePlan } = require('../utils/planLocalization');
 const { sendTemplateEmail } = require('../utils/email');
 const { orderConfirmationAttachment } = require('../utils/orderInvoice');
 const { getReturnPolicy } = require('../utils/returns/policy');
+const { enqueueOrderDeliveredEmail } = require('../utils/orderDeliveredEmail');
 const {
   orderRefundableAmountMinor,
   createRefundApprovalStore,
@@ -3697,6 +3698,13 @@ router.patch('/admin/store-orders/:id/fulfillment', ...admins, validateBody(sche
         await enqueueOrderShippedEmail(order);
       } catch (error) {
         logError(`Échec de la mise en file de l’e-mail d’expédition de la commande ${order.id} :`, error);
+      }
+    }
+    if (previousFulfillmentStatus !== 'delivered' && values.fulfillmentStatus === 'delivered') {
+      try {
+        await enqueueOrderDeliveredEmail(order);
+      } catch (error) {
+        logError(`Échec de la mise en file de l’e-mail de livraison de la commande ${order.id} :`, error);
       }
     }
     res.json(order);

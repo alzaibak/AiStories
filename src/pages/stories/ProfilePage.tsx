@@ -354,6 +354,7 @@ export function ProfilePage() {
   const [returnError, setReturnError] = useState<string | null>(null);
   const [returnStep, setReturnStep] = useState<'select' | 'summary'>('select');
   const [returnSummary, setReturnSummary] = useState<ReturnEligibility | null>(null);
+  const [returnFromLinkOrderId, setReturnFromLinkOrderId] = useState<number | null>(null);
   const [myReturns, setMyReturns] = useState<MyReturnRecord[] | null>(null);
   const [myReturnsLoading, setMyReturnsLoading] = useState(false);
   const [myReturnsError, setMyReturnsError] = useState<string | null>(null);
@@ -403,6 +404,13 @@ export function ProfilePage() {
     if (typeof window === 'undefined') return;
     const requested = new URLSearchParams(window.location.search).get('tab');
     if (requested && (TABS as readonly string[]).includes(requested)) setTab(requested as Tab);
+  }, []);
+
+  // Lien direct de l'e-mail de livraison : ouvrir la demande de retour de la commande.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const requestedReturn = Number(new URLSearchParams(window.location.search).get('returnOrder'));
+    if (Number.isSafeInteger(requestedReturn) && requestedReturn > 0) setReturnFromLinkOrderId(requestedReturn);
   }, []);
 
   useEffect(() => {
@@ -473,6 +481,15 @@ export function ProfilePage() {
       .catch((caught) => setError(caught instanceof Error ? caught.message : t('تعذر تحميل الطلبات.')))
       .finally(() => setOrdersLoading(false));
   }, [orders, t, tab]);
+
+  useEffect(() => {
+    if (!returnFromLinkOrderId || tab !== 'orders' || !orders) return;
+    const order = orders.find((entry) => entry.id === returnFromLinkOrderId);
+    setReturnFromLinkOrderId(null);
+    if (order?.return.eligible && !order.return.existingRequest) {
+      void openReturnModal(order);
+    }
+  }, [orders, returnFromLinkOrderId, tab]);
 
   useEffect(() => {
     if (tab !== 'returns' || myReturns) return;
