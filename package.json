@@ -22,6 +22,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e:donation": "playwright test --config scripts/qa/playwright.config.ts --project=public --reporter=line --output=.tmp-playwright-donation scripts/qa/specs/07-native-donation.spec.ts",
+    "test:e2e:return-photos": "playwright test --config scripts/qa/playwright.config.ts --project=public --reporter=line --output=.tmp-playwright-return-photos scripts/qa/specs/08-return-photos.spec.ts",
     "mobile:build": "vite build",
     "mobile:sync": "vite build && cap sync",
     "mobile:android": "vite build && cap sync android && cap open android",

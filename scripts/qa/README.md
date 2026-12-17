@@ -33,3 +33,22 @@ npm run test:e2e:donation
 ```
 
 Le script écrit ses artefacts dans `.tmp-playwright-donation/`, ignoré par Git.
+
+## Photos du formulaire de retour
+
+Le test permanent est `specs/08-return-photos.spec.ts`. Il vérifie dans le
+navigateur que 8 photos sont acceptées jusqu’à l’envoi et que 9 photos sont
+refusées avec le message visible, sans appel au devis. Les captures sont
+jointes au rapport Playwright.
+
+Prérequis : le site QA écoute sur `127.0.0.1:5173` :
+`npx vite --config scripts/qa/vite.public.qa.config.ts`. L’API est simulée
+dans le navigateur, aucun backend n’est nécessaire.
+
+Commande :
+
+```bash
+npm run test:e2e:return-photos
+```
+
+Le script écrit ses artefacts dans `.tmp-playwright-return-photos/`, ignoré par Git.
