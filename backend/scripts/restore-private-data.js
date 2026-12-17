@@ -17,14 +17,18 @@ const {
 } = require('../utils/backupArchive');
 const { getLocalStorageDirectory } = require('../utils/documentStorage');
 
+const BACKEND_ROOT = path.join(__dirname, '..');
+const DEFAULT_DATA_TARGET = path.join(BACKEND_ROOT, 'data');
+
 function usage() {
   return [
     'Usage : node scripts/restore-private-data.js --backup <dossier> [options]',
     '',
     'Options :',
     '  --backup <dossier>   Dossier daté produit par backup-private-data.js (obligatoire)',
-    '  --target <dossier>   Destination des fichiers (défaut : stockage privé configuré)',
-    '  --skip-files         Ne restaure pas les fichiers, seulement la base (avec --database)',
+    '  --target <dossier>   Destination des fichiers privés (défaut : stockage privé configuré)',
+    '  --data-target <dossier> Destination de backend/data (défaut : backend/data)',
+    '  --skip-files         Ne restaure pas les fichiers (privés et données locales), seulement la base (avec --database)',
     '  --database <nom>     Importe database.sql dans cette base MySQL',
     '  --create-database    Crée la base si elle n’existe pas (avec --database)',
     '  --yes                Confirme l’écrasement des fichiers et/ou l’import en base',
@@ -39,6 +43,7 @@ function parseArguments(argv) {
   const options = {
     backup: null,
     target: null,
+    dataTarget: null,
     skipFiles: false,
     database: null,
     createDatabase: false,
@@ -54,6 +59,9 @@ function parseArguments(argv) {
       index += 1;
     } else if (argument === '--target') {
       options.target = argv[index + 1];
+      index += 1;
+    } else if (argument === '--data-target') {
+      options.dataTarget = argv[index + 1];
       index += 1;
     } else if (argument === '--database') {
       options.database = argv[index + 1];
@@ -113,6 +121,18 @@ async function verifyBackup(backupDirectory, manifest) {
     if (digest !== entry.sha256) problems.push(`empreinte différente : ${entry.path}`);
   }
 
+  for (const entry of Array.isArray(manifest.data?.files) ? manifest.data.files : []) {
+    const backupFile = resolveInside(path.join(backupDirectory, 'data'), entry.path, 'fichier');
+    if (!fs.existsSync(backupFile)) {
+      problems.push(`donnée locale manquante : ${entry.path}`);
+      continue;
+    }
+    const stat = await fsp.stat(backupFile);
+    if (stat.size !== entry.bytes) problems.push(`taille différente (donnée locale) : ${entry.path}`);
+    const digest = await sha256File(backupFile);
+    if (digest !== entry.sha256) problems.push(`empreinte différente (donnée locale) : ${entry.path}`);
+  }
+
   if (manifest.database) {
     const dumpPath = path.join(backupDirectory, manifest.database.dump.file);
     if (!fs.existsSync(dumpPath)) {
@@ -158,6 +178,37 @@ async function restoreFiles({ backupDirectory, targetDirectory, manifest }) {
 
   const onDisk = await listFiles(targetDirectory);
   console.info(`Fichiers : ${manifest.privateStorage.fileCount} attendu(s), ${onDisk.length} présent(s), `
+    + `${restoredBytes} octet(s) vérifiés par empreinte.`);
+}
+
+async function restoreDataFiles({ backupDirectory, targetDirectory, manifest }) {
+  const entries = Array.isArray(manifest.data?.files) ? manifest.data.files : [];
+  if (!entries.length) {
+    console.info('Données locales : aucune dans la sauvegarde.');
+    return;
+  }
+  await fsp.mkdir(targetDirectory, { recursive: true });
+  await fsp.cp(path.join(backupDirectory, 'data'), targetDirectory, {
+    recursive: true,
+    preserveTimestamps: true,
+    force: true
+  });
+
+  let restoredBytes = 0;
+  for (const entry of entries) {
+    const destination = resolveInside(targetDirectory, entry.path, 'cible');
+    const stat = await fsp.stat(destination);
+    if (stat.size !== entry.bytes) {
+      throw new Error(`Restauration incomplète (données locales) : ${entry.path} (${stat.size} octet(s) au lieu de ${entry.bytes}).`);
+    }
+    if (await sha256File(destination) !== entry.sha256) {
+      throw new Error(`Empreinte invalide après restauration (données locales) : ${entry.path}`);
+    }
+    restoredBytes += stat.size;
+  }
+
+  const onDisk = await listFiles(targetDirectory);
+  console.info(`Données locales : ${entries.length} attendu(s), ${onDisk.length} présent(s), `
     + `${restoredBytes} octet(s) vérifiés par empreinte.`);
 }
 
@@ -243,12 +294,26 @@ async function main() {
 
   if (!options.skipFiles) {
     const targetDirectory = path.resolve(options.target || getLocalStorageDirectory());
+    const dataTargetDirectory = path.resolve(options.dataTarget || DEFAULT_DATA_TARGET);
+    const hasData = Array.isArray(manifest.data?.files) && manifest.data.files.length > 0;
     const empty = await targetIsWritable(targetDirectory);
     if (!empty && !options.yes) {
       throw new Error(`La destination ${targetDirectory} n’est pas vide. Ajoutez --yes pour écraser son contenu.`);
     }
+    if (hasData) {
+      const dataEmpty = await targetIsWritable(dataTargetDirectory);
+      if (!dataEmpty && !options.yes) {
+        throw new Error(`La destination des données locales ${dataTargetDirectory} n’est pas vide. Ajoutez --yes pour écraser son contenu.`);
+      }
+    }
     console.info(`Restauration des fichiers vers ${targetDirectory}…`);
     await restoreFiles({ backupDirectory, targetDirectory, manifest });
+    if (hasData) {
+      console.info(`Restauration des données locales vers ${dataTargetDirectory}…`);
+      await restoreDataFiles({ backupDirectory, targetDirectory: dataTargetDirectory, manifest });
+    } else {
+      console.info('Données locales : aucune dans la sauvegarde.');
+    }
   } else {
     console.info('Fichiers ignorés (--skip-files).');
   }

@@ -10,7 +10,8 @@
  *   `MYSQLDUMP_PATH`).
  * - Fichiers : une fois par semaine (`BACKUP_FILES_WEEKDAY`, dimanche par défaut),
  *   archive `fichiers-<date>.tar.gz` avec `backend/private_uploads/` (PDF vendus,
- *   médias privés), `backend/public_uploads/` (couvertures) et les `.env`
+ *   médias privés), `backend/public_uploads/` (couvertures), `backend/data/`
+ *   (nom de la boutique, mentions légales, pages légales) et les `.env`
  *   (secrets), pour qu'une restauration soit complète. La base reste
  *   quotidienne : le site est moins ralenti par la lecture des fichiers.
  *   `--files` force l'archive, `BACKUP_SKIP_FILES=true` la saute ; `tar` doit être
@@ -299,6 +300,7 @@ function archiveTargets() {
   };
   addUnderRoot('backend/private_uploads');
   addUnderRoot('backend/public_uploads');
+  addUnderRoot('backend/data');
   addUnderRoot('backend/.env');
   addUnderRoot('.env.local');
 
@@ -321,7 +323,7 @@ function archiveFiles(directory, { force = false } = {}) {
   if (!archiveDue(force)) return true;
   const targets = archiveTargets();
   if (!targets.length) {
-    warn('Fichiers : rien à archiver (documents et .env absents).');
+    warn('Fichiers : rien à archiver (documents, données locales et .env absents).');
     return true;
   }
 

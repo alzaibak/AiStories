@@ -1,7 +1,7 @@
 # Sauvegarde et restauration des données privées
 
 **Date :** 3 décembre 2026
-**Périmètre :** `backend/private_uploads` (PDF vendus, médias d'histoire privés) et la base MySQL, vers un disque local.
+**Périmètre :** `backend/private_uploads` (PDF vendus, médias d'histoire privés), `backend/data` (nom de la boutique, mentions légales, pages légales) et la base MySQL, vers un disque local.
 **Constats traités :** U-6 de [`docs/uploads.md`](./uploads.md) (aucune sauvegarde documentée) et la dépendance au stockage local actée dans [`README.md`](../README.md) (stockage local uniquement).
 
 > Ce document décrit le script local `backend/scripts/backup-private-data.js`. La chaîne automatique (tâche 03:00, archive des secrets, copie hors site chiffrée, alerte) est décrite dans [`docs/archivage.md`](./archivage.md) et [`docs/sauvegardes.md`](./sauvegardes.md).
@@ -17,6 +17,7 @@ Ce que couvre la procédure :
 | Élément | Contenu | Sauvegardé |
 |---|---|---|
 | `backend/private_uploads/` | PDF d'ebooks, images et vidéos privées | Oui, avec empreinte SHA-256 par fichier |
+| `backend/data/` | Nom de la boutique, mentions légales et pages légales | Oui, avec empreinte SHA-256 par fichier |
 | Base MySQL (`MYSQL_DATABASE`) | Comptes, droits de téléchargement, commandes, contenus | Oui, dump `mysqldump` |
 | `backend/assets/sample-ebook.pdf` | Ebook de démonstration intégré | Non nécessaire (fichier du dépôt) |
 | `backend/public_uploads/` | Couvertures et images publiques | **Non** — à copier séparément si les couvertures uploadeées sont importantes |
@@ -67,6 +68,7 @@ Chaque exécution crée un dossier daté `ai-stories-AAAAMMJJ-HHMMSS` :
 D:\sauvegardes\ai-stories\ai-stories-20261203-100358\
 ├── database.sql          # dump mysqldump (CREATE TABLE + INSERT)
 ├── manifest.json         # inventaire + empreintes SHA-256
+├── data\                 # copie exacte de backend/data (si présent)
 └── private_uploads\      # copie exacte du stockage privé
     ├── private-story-media\<uuid>
     ├── private-story-media-uploads\
@@ -81,14 +83,14 @@ Ces trois sous-dossiers (`private-story-media`, `private-story-media-uploads`, `
 |---|---|
 | `--out <dossier>` | Force la racine de destination (sinon `BACKUP_DIRECTORY`) |
 | `--label <texte>` | Ajoute un suffixe lisible au nom du dossier (`avant-migration`…) |
-| `--skip-database` | Copie seulement les fichiers (sauvegarde partielle, utile pour valider le script) |
+| `--skip-database` | Copie seulement les fichiers, y compris `backend/data` (sauvegarde partielle, utile pour valider le script) |
 | `--dry-run` | Affiche le plan (chemins, nombre de fichiers, binaire `mysqldump`) sans rien écrire |
 
 ### 4.3 Garanties du script
 
 - La copie est **vérifiée** : chaque fichier copié est rehaché et sa taille comparée à la source ; toute différence interrompt la sauvegarde.
 - Le dump est contrôlé : fichier non vide et en-tête `MySQL dump` présent, sinon la sauvegarde échoue (aucune sauvegarde « silencieusement vide »).
-- `manifest.json` enregistre, pour chaque fichier, son chemin relatif, sa taille et son SHA-256, ainsi que la base, le nombre de tables, la version du serveur, la date et l'hôte.
+- `manifest.json` enregistre, pour chaque fichier privé et chaque fichier de `backend/data`, son chemin relatif, sa taille et son SHA-256, ainsi que la base, le nombre de tables, la version du serveur, la date et l'hôte.
 - Le script **n'efface jamais** de sauvegarde existante : il refuse de réutiliser un nom de dossier déjà présent.
 
 Exemple de résultat mesuré le 3 décembre 2026 sur cette machine :
@@ -140,7 +142,7 @@ node scripts/restore-private-data.js --backup D:\sauvegardes\ai-stories\ai-stori
 node scripts/restore-private-data.js --backup D:\sauvegardes\ai-stories\ai-stories-20261203-100358 --yes
 ```
 
-Sans `--target`, la destination est le stockage privé configuré. Si le dossier n'est pas vide, le script refuse sans `--yes`.
+Sans `--target`, la destination est le stockage privé configuré. Sans `--data-target`, `backend/data` est restauré dans `backend/data`. Si un dossier de destination n'est pas vide, le script refuse sans `--yes`.
 
 ### 5.2 Base de données
 
@@ -182,6 +184,7 @@ TMP_TARGET="$(node -p "require('path').join(require('os').tmpdir(),'restore-test
 node scripts/restore-private-data.js \
   --backup "$BACKUP" \
   --target "$TMP_TARGET" \
+  --data-target "$TMP_TARGET-data" \
   --database aiStories_restore_test --create-database --yes
 ```
 
@@ -232,6 +235,7 @@ Le test est réussi si : la sauvegarde se crée sans erreur, la vérification d'
 | Date | Opérateur | Sauvegarde testée | Résultat | Commentaire |
 |---|---|---|---|---|
 | 2026-12-03 | Agent (vérification d'implémentation) | `ai-stories-20261203-100358` | Réussi | 5 fichiers, 80 tables, empreintes identiques |
+| 2026-12-17 | Agent (vérification d'implémentation) | Sauvegarde de test `backend/data` | Réussi | 2 fichiers restaurés à l'identique, empreintes SHA-256 identiques |
 
 ---
 

@@ -91,8 +91,8 @@ relisent pas après une perte du VPS.
 
 1. copie la **base** (`mysqldump`), **chaque jour** ;
 2. archive les **documents et les secrets** : `fichiers-<date>.tar.gz` avec
-   `backend/private_uploads/`, `backend/public_uploads/`, `backend/.env` et
-   `.env.local`, **une fois par semaine** (dimanche par défaut) ;
+   `backend/private_uploads/`, `backend/public_uploads/`, `backend/data/`,
+   `backend/.env` et `.env.local`, **une fois par semaine** (dimanche par défaut) ;
 3. purge : `*.sql` au-delà de `BACKUP_RETENTION_DAYS` (14 jours), `*.tar.gz`
    au-delà de `BACKUP_FILES_RETENTION_DAYS` (56 jours, soit 8 archives).
 
@@ -158,11 +158,12 @@ rclone copy b2crypt:aistories ./restauration --include "*.sql" --include "*.tar.
 1. Importer le `.sql` dans une base jetable, comparer tables et lignes.
 2. Extraire l'archive : `tar -xzf fichiers-<date>.tar.gz -C restauration`.
 3. Comparer les documents : `diff -r backend/private_uploads restauration/backend/private_uploads`.
-4. Comparer les `.env` par SHA-256, jamais à l'œil :
+4. Comparer les données locales : `diff -r backend/data restauration/backend/data`.
+5. Comparer les `.env` par SHA-256, jamais à l'œil :
    `sha256sum backend/.env restauration/backend/.env`.
-5. `rclone md5sum` ne marche pas à travers un remote `crypt` : comparer taille,
+6. `rclone md5sum` ne marche pas à travers un remote `crypt` : comparer taille,
    contenu restauré et SHA-256 des fichiers extraits.
-6. Supprimer la base jetable et le dossier de restauration.
+7. Supprimer la base jetable et le dossier de restauration.
 
 ## 5. Ce que la copie ne couvre pas
 

@@ -14,6 +14,7 @@ Planificateur de tâches Windows — « AI stories - copie des bases », 03:00, 
         ├─ tar        dimanche        → aistories-backups/fichiers-<date>.tar.gz
         │                                 backend/private_uploads/
         │                                 backend/public_uploads/
+        │                                 backend/data/
         │                                 backend/.env, .env.local
         ├─ purge locale                .sql > 14 j, .tar.gz > 56 j
         ├─ rclone copy                 → b2crypt:aistories
@@ -43,7 +44,7 @@ Dossier de base : `~/ai-stories-secrets` (`C:\Users\<vous>\ai-stories-secrets`).
 | `backup.log` | journal de chaque exécution, lignes `[ALERTE]` en cas d'échec | grossit, à vider de temps en temps |
 | `backup-status.json` | dernier résultat : `ok`, heure, remote, problèmes | écrasé à chaque exécution |
 | `aistories-backups/aiStories-<date>.sql` | base MySQL (≈ 550 Ko) | 14 jours |
-| `aistories-backups/fichiers-<date>.tar.gz` | documents et `.env` (≈ 4,8 Mo) | 56 jours |
+| `aistories-backups/fichiers-<date>.tar.gz` | documents, `backend/data/` et `.env` (≈ 4,8 Mo) | 56 jours |
 
 ### Sur Backblaze B2
 
@@ -105,6 +106,7 @@ et `b2crypt` (`remote`, `password`, `password2`) pour le chiffrement.
 
 - `backend/private_uploads/` : PDF vendus et médias privés des histoires ;
 - `backend/public_uploads/` : couvertures et images publiques ;
+- `backend/data/` : nom de la boutique, mentions légales et pages légales ;
 - `backend/.env` et `.env.local` : mots de passe de base, clés Stripe, secrets SMTP.
 
 Mesure sur ce projet : 108 entrées, 4,8 Mo.

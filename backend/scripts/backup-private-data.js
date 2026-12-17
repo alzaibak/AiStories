@@ -22,6 +22,7 @@ const { getLocalStorageDirectory } = require('../utils/documentStorage');
 
 const BACKUP_FORMAT_VERSION = 1;
 const BACKEND_ROOT = path.join(__dirname, '..');
+const DATA_DIRECTORY = path.join(BACKEND_ROOT, 'data');
 const execFileAsync = promisify(execFile);
 
 function usage() {
@@ -31,9 +32,11 @@ function usage() {
     'Options :',
     '  --out <dossier>    Racine des sauvegardes (défaut : BACKUP_DIRECTORY, sinon backend/backups)',
     '  --label <texte>    Suffixe lisible ajouté au nom du dossier daté',
-    '  --skip-database    Copie uniquement le dossier privé (sauvegarde partielle)',
+    '  --skip-database    Copie uniquement les fichiers (sauvegarde partielle)',
     '  --dry-run          Affiche le plan sans rien écrire',
     '  --help             Affiche cette aide',
+    '',
+    'Inclut aussi backend/data/ (nom de la boutique, mentions légales et pages légales).',
     ''
   ].join('\n');
 }
@@ -134,7 +137,7 @@ async function dumpDatabase({ settings, destinationFile }) {
   return { mysqldump, bytes: stat.size, sha256: await sha256File(destinationFile) };
 }
 
-async function copyPrivateStorage({ sourceDirectory, destinationDirectory }) {
+async function copyDirectoryWithHashes({ sourceDirectory, destinationDirectory, label }) {
   const files = await listFiles(sourceDirectory);
   await fsp.cp(sourceDirectory, destinationDirectory, { recursive: true, preserveTimestamps: true });
 
@@ -143,7 +146,7 @@ async function copyPrivateStorage({ sourceDirectory, destinationDirectory }) {
     const copied = path.join(destinationDirectory, ...file.path.split('/'));
     const stat = await fsp.stat(copied);
     if (stat.size !== file.bytes) {
-      throw new Error(`Copie incomplète pour ${file.path} (${stat.size} octets au lieu de ${file.bytes}).`);
+      throw new Error(`Copie incomplète pour ${label}/${file.path} (${stat.size} octets au lieu de ${file.bytes}).`);
     }
     entries.push({ path: file.path, bytes: stat.size, sha256: await sha256File(copied) });
   }
@@ -165,10 +168,14 @@ async function main() {
   }
   const files = await listFiles(storageDirectory);
   const filesBytes = files.reduce((total, file) => total + file.bytes, 0);
+  const dataExists = fs.existsSync(DATA_DIRECTORY);
+  const dataFiles = dataExists ? await listFiles(DATA_DIRECTORY) : [];
+  const dataBytes = dataFiles.reduce((total, file) => total + file.bytes, 0);
 
   if (options.dryRun) {
     console.info(`[simulation] Sauvegarde prévue vers ${destination}`);
     console.info(`[simulation] Dossier privé : ${storageDirectory} — ${files.length} fichier(s), ${filesBytes} octet(s)`);
+    console.info(`[simulation] Données locales : ${DATA_DIRECTORY} — ${dataFiles.length} fichier(s), ${dataBytes} octet(s)`);
     if (settings) {
       const mysqlDump = findMysqlBinary('mysqldump', 'MYSQLDUMP_PATH');
       console.info(`[simulation] Base : ${settings.name} sur ${settings.host}:${settings.port}`);
@@ -184,12 +191,25 @@ async function main() {
   await fsp.mkdir(destination);
   console.info(`Sauvegarde vers ${destination}`);
 
-  const storageCopy = await copyPrivateStorage({
+  const storageCopy = await copyDirectoryWithHashes({
     sourceDirectory: storageDirectory,
-    destinationDirectory: path.join(destination, 'private_uploads')
+    destinationDirectory: path.join(destination, 'private_uploads'),
+    label: 'private_uploads'
   });
   const { entries: fileEntries, bytes: filesBytesCopied } = storageCopy;
   console.info(`Dossier privé : ${fileEntries.length} fichier(s), ${filesBytesCopied} octet(s) copiés et hachés.`);
+
+  let dataCopy = { entries: [], bytes: 0 };
+  if (dataExists) {
+    dataCopy = await copyDirectoryWithHashes({
+      sourceDirectory: DATA_DIRECTORY,
+      destinationDirectory: path.join(destination, 'data'),
+      label: 'data'
+    });
+    console.info(`Données locales : ${dataCopy.entries.length} fichier(s), ${dataCopy.bytes} octet(s) copiés et hachés.`);
+  } else {
+    console.info('Données locales : dossier backend/data absent (0 fichier).');
+  }
 
   let databaseRecord = null;
   if (settings) {
@@ -212,12 +232,19 @@ async function main() {
     host: os.hostname(),
     source: {
       privateStorage: storageDirectory,
+      dataDirectory: DATA_DIRECTORY,
       database: settings ? settings.name : null
     },
     privateStorage: {
       fileCount: fileEntries.length,
       bytes: filesBytesCopied,
       files: fileEntries
+    },
+    data: {
+      directory: DATA_DIRECTORY,
+      fileCount: dataCopy.entries.length,
+      bytes: dataCopy.bytes,
+      files: dataCopy.entries
     },
     database: databaseRecord,
     tool: {
@@ -228,7 +255,7 @@ async function main() {
   await fsp.writeFile(path.join(destination, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 
   console.info(`Terminé : ${destination}`);
-  console.info('Restauration : node scripts/restore-private-data.js --backup <dossier> --target <dossier>');
+  console.info('Restauration : node scripts/restore-private-data.js --backup <dossier> --target <dossier> [--data-target <dossier>]');
 }
 
 main().catch((error) => {
