@@ -52,3 +52,25 @@ npm run test:e2e:return-photos
 ```
 
 Le script écrit ses artefacts dans `.tmp-playwright-return-photos/`, ignoré par Git.
+
+## Photos du formulaire de retour avec la vraie API QA
+
+La variante `specs/09-return-photos-api.spec.ts` utilise la vraie API QA et une
+commande livrée éligible au retour. Elle se connecte avec le compte lecteur QA,
+refuse 9 photos sans appel au devis, envoie 8 photos à l’API réelle, puis
+vérifie que le retour est enregistré avec ses 8 photos.
+
+Prérequis :
+
+1. L’API QA écoute sur `127.0.0.1:5055`.
+2. Le site QA écoute sur `127.0.0.1:5173`.
+3. `QA_SEED_PASSWORD` est défini et `seed-qa.cjs` a été exécuté : il crée la
+   commande livrée éligible et remet son état à zéro à chaque lancement.
+
+Commande :
+
+```bash
+npm run test:e2e:return-photos-api
+```
+
+Le script écrit ses artefacts dans `.tmp-playwright-return-photos-api/`, ignoré par Git.

@@ -10,6 +10,7 @@ type QaData = {
   emails: Record<string, string>;
   planSlug: string;
   campaignSlug: string;
+  returnFixture?: { orderId: number; orderNumber: string; bookSlug: string; title: string };
   stories: Array<{ id: number; slug: string; status: string; isFree: boolean }>;
   collections: Array<{ id: number; slug: string; title: string }>;
   books: Array<{ id: number; slug: string; title: string; status: string; format: string; price: string }>;

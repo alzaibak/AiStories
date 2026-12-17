@@ -29,6 +29,122 @@ const accounts = [
   { key: 'superadmin', email: 'qa.superadmin@qa.test', role: 'SUPER_ADMIN', status: 'ACTIVE', verified: true, firstName: 'Qa', lastName: 'SuperAdmin' }
 ];
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const RETURN_FIXTURE = {
+  orderNumber: 'QA-RETOUR-0001',
+  bookSlug: 'qa-retour-livre-papier',
+  title: 'QA retour — Livre papier'
+};
+
+/** Commande livrée il y a 5 jours, avec un livre papier retournable. */
+async function seedReturnFixture(readerId) {
+  const [policy] = await models.ReturnPolicySettings.findOrCreate({
+    where: { id: 1 },
+    defaults: { id: 1 }
+  });
+  if (!policy.returnsEnabled) await policy.update({ returnsEnabled: true });
+
+  const [book] = await models.Book.findOrCreate({
+    where: { slug: RETURN_FIXTURE.bookSlug },
+    defaults: {
+      title: RETURN_FIXTURE.title,
+      description: 'Livre papier de test pour le parcours de retour QA.',
+      slug: RETURN_FIXTURE.bookSlug,
+      format: 'print',
+      price: '20.00',
+      currency: 'EUR',
+      stockQuantity: 50,
+      isReturnable: true,
+      returnWindowDays: 30,
+      status: 'published',
+      isPublished: true,
+      publishedAt: new Date()
+    }
+  });
+  await book.update({
+    title: RETURN_FIXTURE.title,
+    format: 'print',
+    price: '20.00',
+    currency: 'EUR',
+    isReturnable: true,
+    returnWindowDays: 30,
+    status: 'published',
+    isPublished: true
+  });
+
+  const deliveredAt = new Date(Date.now() - 5 * DAY_MS);
+  const shippedAt = new Date(Date.now() - 7 * DAY_MS);
+  const orderValues = {
+    userId: readerId,
+    orderNumber: RETURN_FIXTURE.orderNumber,
+    status: 'paid',
+    fulfillmentStatus: 'delivered',
+    returnStatus: 'none',
+    currency: 'EUR',
+    subtotal: '20.00',
+    discountAmount: '0.00',
+    shippingAmount: '0.00',
+    total: '20.00',
+    paidAmount: '20.00',
+    customerEmail: 'qa.reader@qa.test',
+    shippingAddress: {
+      name: 'Qa Lecteur',
+      line1: '1 rue des Tests QA',
+      postalCode: '75001',
+      city: 'Paris',
+      country: 'FR'
+    },
+    paidAt: deliveredAt,
+    shippedAt,
+    deliveredAt
+  };
+  let order = await models.StoreOrder.findOne({ where: { orderNumber: RETURN_FIXTURE.orderNumber } });
+  if (order) await order.update(orderValues);
+  else order = await models.StoreOrder.create(orderValues);
+
+  // Remet la commande à l'état éligible à chaque lancement du seed.
+  const previousReturns = await models.ReturnRequest.findAll({
+    where: { orderId: order.id },
+    attributes: ['id']
+  });
+  const returnIds = previousReturns.map((request) => request.id);
+  if (returnIds.length) {
+    await models.ReturnRefund.destroy({ where: { returnRequestId: returnIds } });
+    await models.ReturnEvent.destroy({ where: { returnRequestId: returnIds } });
+    await models.ReturnItem.destroy({ where: { returnRequestId: returnIds } });
+    await models.ReturnRequest.destroy({ where: { id: returnIds } });
+  }
+
+  const itemValues = {
+    orderId: order.id,
+    bookId: book.id,
+    quantity: 1,
+    unitPrice: '20.00',
+    lineTotalMinor: 2000,
+    formatSnapshot: 'print',
+    titleSnapshot: RETURN_FIXTURE.title,
+    isReturnable: true,
+    returnWindowDays: 30,
+    legalWithdrawalDays: 14,
+    definedShippingFee: '0.00',
+    shippingFeeCharged: '0.00',
+    pricePaidAfterDiscount: '20.00'
+  };
+  const existingItem = await models.StoreOrderItem.findOne({
+    where: { orderId: order.id, bookId: book.id }
+  });
+  if (existingItem) await existingItem.update(itemValues);
+  else await models.StoreOrderItem.create(itemValues);
+
+  console.log(`[seed-qa] return fixture order #${order.id} (${RETURN_FIXTURE.orderNumber}) delivered 5 days ago, eligible`);
+  return {
+    orderId: order.id,
+    orderNumber: RETURN_FIXTURE.orderNumber,
+    bookSlug: RETURN_FIXTURE.bookSlug,
+    title: RETURN_FIXTURE.title
+  };
+}
+
 async function main() {
   await sequelize.authenticate();
   const passwordHash = await hashPassword(QA_PASSWORD);
@@ -94,6 +210,8 @@ async function main() {
   await campaign.update({ status: 'active' });
   console.log(`[seed-qa] campaign ${campaign.slug} id=${campaign.id}`);
 
+  const returnFixture = await seedReturnFixture(created.reader);
+
   const stories = await models.Story.findAll({ attributes: ['id', 'slug', 'status', 'isFree'] });
   const collections = await models.Collection.findAll({ attributes: ['id', 'slug', 'title'] });
   const books = await models.Book.findAll({ attributes: ['id', 'slug', 'title', 'status', 'format', 'price'] });
@@ -104,6 +222,7 @@ async function main() {
     emails: Object.fromEntries(accounts.map((a) => [a.key, a.email])),
     planSlug: plan.slug,
     campaignSlug: campaign.slug,
+    returnFixture,
     stories: stories.map((s) => s.toJSON()),
     collections: collections.map((c) => c.toJSON()),
     books: books.map((b) => b.toJSON()),
