@@ -34,6 +34,7 @@ type PrivateDocumentRecord = {
 };
 
 type DocumentCopy = {
+  eyebrow: string;
   title: string;
   subtitle: string;
   tabs: Record<EntityType, string>;
@@ -43,6 +44,8 @@ type DocumentCopy = {
   noTargets: string;
   add: string;
   file: string;
+  chooseFile: string;
+  noFileChosen: string;
   upload: string;
   uploading: string;
   selectTargetFirst: string;
@@ -72,6 +75,7 @@ type DocumentCopy = {
 
 const COPY: Record<SiteLanguage, DocumentCopy> = {
   ar: {
+    eyebrow: 'التجارة',
     title: 'المستندات',
     subtitle: 'مستندات خاصة بالطلبات والمرتجعات والعملاء. تتوفر فقط في لوحة الإدارة.',
     tabs: { order: 'الطلبات', return: 'المرتجعات', customer: 'العملاء' },
@@ -81,6 +85,8 @@ const COPY: Record<SiteLanguage, DocumentCopy> = {
     noTargets: 'لا توجد عناصر مرتبطة.',
     add: 'إضافة مستند',
     file: 'الملف',
+    chooseFile: 'اختيار ملف',
+    noFileChosen: 'لم يتم اختيار ملف',
     upload: 'رفع المستند',
     uploading: 'جارٍ الرفع…',
     selectTargetFirst: 'اختر عنصرًا قبل رفع مستند.',
@@ -108,6 +114,7 @@ const COPY: Record<SiteLanguage, DocumentCopy> = {
     targetFallback: 'عنصر'
   },
   en: {
+    eyebrow: 'Commerce',
     title: 'Documents',
     subtitle: 'Private documents for orders, returns, and customers. Available only in the admin dashboard.',
     tabs: { order: 'Orders', return: 'Returns', customer: 'Customers' },
@@ -117,6 +124,8 @@ const COPY: Record<SiteLanguage, DocumentCopy> = {
     noTargets: 'No linked items found.',
     add: 'Add a document',
     file: 'File',
+    chooseFile: 'Choose file',
+    noFileChosen: 'No file chosen',
     upload: 'Upload document',
     uploading: 'Uploading…',
     selectTargetFirst: 'Select an item before uploading a document.',
@@ -144,6 +153,7 @@ const COPY: Record<SiteLanguage, DocumentCopy> = {
     targetFallback: 'Item'
   },
   fr: {
+    eyebrow: 'Commerce',
     title: 'Documents',
     subtitle: 'Documents privés liés aux commandes, retours et clients. Visibles uniquement dans l’administration.',
     tabs: { order: 'Commandes', return: 'Retours', customer: 'Clients' },
@@ -153,6 +163,8 @@ const COPY: Record<SiteLanguage, DocumentCopy> = {
     noTargets: 'Aucun élément lié.',
     add: 'Ajouter un document',
     file: 'Fichier',
+    chooseFile: 'Choisir un fichier',
+    noFileChosen: 'Aucun fichier choisi',
     upload: 'Déposer le document',
     uploading: 'Envoi…',
     selectTargetFirst: 'Choisissez un élément avant de déposer un document.',
@@ -399,6 +411,32 @@ export default function AdminDocumentsPage() {
     return found?.label || `${copy.targetFallback} #${document.entityId}`;
   }
 
+  function renderActions(document: PrivateDocumentRecord, asButtons = false) {
+    const base = asButtons
+      ? 'inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold disabled:opacity-50'
+      : 'inline-flex items-center gap-1.5 text-sm font-bold underline disabled:opacity-50';
+    return <div className="flex flex-wrap gap-3">
+      <button
+        type="button"
+        onClick={() => void download(document)}
+        disabled={downloadingId === document.id}
+        className={`${base} ${asButtons ? 'text-emerald-900 hover:bg-emerald-50' : 'text-emerald-800'}`}
+      >
+        {downloadingId === document.id ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Download size={15} aria-hidden="true" />}
+        {copy.download}
+      </button>
+      <button
+        type="button"
+        onClick={() => void remove(document)}
+        disabled={deletingId === document.id}
+        className={`${base} text-red-700 ${asButtons ? 'hover:bg-red-50' : ''}`}
+      >
+        {deletingId === document.id ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Trash2 size={15} aria-hidden="true" />}
+        {deletingId === document.id ? copy.deleting : copy.delete}
+      </button>
+    </div>;
+  }
+
   if (isLoading) {
     return <main className="p-8 text-center text-slate-500">{copy.loading}</main>;
   }
@@ -408,7 +446,7 @@ export default function AdminDocumentsPage() {
   return <main className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6 lg:p-8">
     <header className="flex flex-wrap items-start justify-between gap-4">
       <div>
-        <p className="text-sm font-bold text-emerald-700">{copy.title}</p>
+        <p className="text-sm font-bold text-emerald-700">{copy.eyebrow}</p>
         <h1 className="mt-1 text-3xl font-black text-slate-900">{copy.title}</h1>
         <p className="mt-2 max-w-2xl text-sm text-slate-600">{copy.subtitle}</p>
       </div>
@@ -473,15 +511,25 @@ export default function AdminDocumentsPage() {
     <form onSubmit={upload} className="rounded-2xl border border-slate-200 bg-white p-5">
       <h2 className="text-sm font-extrabold uppercase tracking-wide text-slate-500">{copy.add}</h2>
       <div className="mt-4 grid items-end gap-4 md:grid-cols-[1fr_auto]">
-        <label className="text-sm font-semibold text-slate-600">
-          {copy.file}
-          <input
-            ref={fileInputRef}
-            type="file"
-            onChange={(event) => setSelectedFile(event.target.files?.[0] || null)}
-            className="mt-1.5 block w-full rounded-xl border border-slate-200 px-3 py-2 text-sm file:me-3 file:rounded-lg file:border-0 file:bg-emerald-50 file:px-3 file:py-1.5 file:text-sm file:font-bold file:text-emerald-900"
-          />
-        </label>
+        <div className="min-w-0 text-sm font-semibold text-slate-600">
+          <p>{copy.file}</p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-3">
+            <label htmlFor="private-document-file" className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-emerald-900 hover:bg-slate-50 focus-within:ring-2 focus-within:ring-emerald-700/30">
+              <Upload size={16} aria-hidden="true" />
+              {copy.chooseFile}
+              <input
+                id="private-document-file"
+                ref={fileInputRef}
+                type="file"
+                onChange={(event) => setSelectedFile(event.target.files?.[0] || null)}
+                className="sr-only"
+              />
+            </label>
+            <span className="min-w-0 break-all font-normal text-slate-600" title={selectedFile?.name}>
+              {selectedFile ? selectedFile.name : copy.noFileChosen}
+            </span>
+          </div>
+        </div>
         <button
           type="submit"
           disabled={uploading || !selectedTargetId || !selectedFile}
@@ -499,54 +547,48 @@ export default function AdminDocumentsPage() {
       {loadError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{loadError}</p>}
       {loading && <p role="status" className="py-8 text-center text-sm text-slate-500">{copy.loading}</p>}
       {!loading && !loadError && !documents.length && <p className="rounded-xl bg-slate-50 p-8 text-center text-sm text-slate-600">{copy.empty}</p>}
-      {!loading && !!documents.length && <div className="overflow-x-auto">
-        <table className="w-full min-w-[760px] text-start text-sm">
-          <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
-            <tr>
-              <th className="px-3 py-3 font-bold text-start">{copy.fileColumn}</th>
-              <th className="px-3 py-3 font-bold text-start">{copy.targetColumn}</th>
-              <th className="px-3 py-3 font-bold text-start">{copy.sizeColumn}</th>
-              <th className="px-3 py-3 font-bold text-start">{copy.dateColumn}</th>
-              <th className="px-3 py-3 font-bold text-start">{copy.actionsColumn}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {documents.map((document) => <tr key={document.id}>
-              <td className="px-3 py-4">
-                <div className="flex items-start gap-2">
-                  <FileText size={18} className="mt-0.5 shrink-0 text-emerald-700" aria-hidden="true" />
-                  <span className="break-all font-semibold text-slate-800">{document.fileName}</span>
-                </div>
-              </td>
-              <td className="px-3 py-4 text-xs text-slate-600">{targetLabel(document)}</td>
-              <td className="whitespace-nowrap px-3 py-4 text-xs tabular-nums text-slate-600">{formatFileSize(document.fileSize)}</td>
-              <td className="whitespace-nowrap px-3 py-4 text-xs text-slate-600">{formatDate(document.createdAt, language)}</td>
-              <td className="px-3 py-4">
-                <div className="flex flex-wrap gap-3">
-                  <button
-                    type="button"
-                    onClick={() => void download(document)}
-                    disabled={downloadingId === document.id}
-                    className="inline-flex items-center gap-1.5 text-sm font-bold text-emerald-800 underline disabled:opacity-50"
-                  >
-                    {downloadingId === document.id ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Download size={15} aria-hidden="true" />}
-                    {copy.download}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void remove(document)}
-                    disabled={deletingId === document.id}
-                    className="inline-flex items-center gap-1.5 text-sm font-bold text-red-700 underline disabled:opacity-50"
-                  >
-                    {deletingId === document.id ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Trash2 size={15} aria-hidden="true" />}
-                    {deletingId === document.id ? copy.deleting : copy.delete}
-                  </button>
-                </div>
-              </td>
-            </tr>)}
-          </tbody>
-        </table>
-      </div>}
+      {!loading && !!documents.length && <>
+        <div className="space-y-3 md:hidden">
+          {documents.map((document) => <article key={document.id} className="rounded-xl border border-slate-200 p-4">
+            <div className="flex items-start gap-2">
+              <FileText size={18} className="mt-0.5 shrink-0 text-emerald-700" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="break-all text-sm font-bold text-slate-800">{document.fileName}</p>
+                <p className="mt-1 text-xs text-slate-600">{targetLabel(document)}</p>
+                <p className="mt-1 text-xs tabular-nums text-slate-500">{formatFileSize(document.fileSize)} · {formatDate(document.createdAt, language)}</p>
+              </div>
+            </div>
+            <div className="mt-3">{renderActions(document, true)}</div>
+          </article>)}
+        </div>
+        <div className="hidden overflow-x-auto md:block">
+          <table className="w-full min-w-[680px] text-start text-sm">
+            <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
+              <tr>
+                <th className="px-3 py-3 font-bold text-start">{copy.fileColumn}</th>
+                <th className="px-3 py-3 font-bold text-start">{copy.targetColumn}</th>
+                <th className="px-3 py-3 font-bold text-start">{copy.sizeColumn}</th>
+                <th className="px-3 py-3 font-bold text-start">{copy.dateColumn}</th>
+                <th className="px-3 py-3 font-bold text-start">{copy.actionsColumn}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {documents.map((document) => <tr key={document.id}>
+                <td className="px-3 py-4">
+                  <div className="flex items-start gap-2">
+                    <FileText size={18} className="mt-0.5 shrink-0 text-emerald-700" aria-hidden="true" />
+                    <span className="break-all font-semibold text-slate-800">{document.fileName}</span>
+                  </div>
+                </td>
+                <td className="px-3 py-4 text-xs text-slate-600">{targetLabel(document)}</td>
+                <td className="whitespace-nowrap px-3 py-4 text-xs tabular-nums text-slate-600">{formatFileSize(document.fileSize)}</td>
+                <td className="whitespace-nowrap px-3 py-4 text-xs text-slate-600">{formatDate(document.createdAt, language)}</td>
+                <td className="px-3 py-4">{renderActions(document)}</td>
+              </tr>)}
+            </tbody>
+          </table>
+        </div>
+      </>}
     </section>
   </main>;
 }
