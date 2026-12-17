@@ -12,6 +12,8 @@ backend/.env
 !backend/.env.example
 backend/node_modules/
 backend/private_uploads/
+# Réglages locaux du site (nom de boutique, mentions légales) : fichier local, jamais versionné.
+backend/data/
 
 # Journaux
 logs/

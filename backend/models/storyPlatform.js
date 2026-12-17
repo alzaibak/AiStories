@@ -1016,6 +1016,53 @@ const StorageDeletionJob = sequelize.define('StorageDeletionJob', {
   source: { type: DataTypes.STRING(80), allowNull: true }
 }, { ...timestamps, tableName: 'storage_deletion_jobs', indexes: [{ fields: ['nextAttemptAt'] }] });
 
+const AdminTwoFactor = sequelize.define('AdminTwoFactor', {
+  userId: {
+    type: DataTypes.INTEGER,
+    primaryKey: true,
+    allowNull: false,
+    references: { model: 'users', key: 'id' },
+    onDelete: 'CASCADE'
+  },
+  secretEncrypted: { type: DataTypes.TEXT, allowNull: true },
+  enabled: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  lastUsedStep: { type: DataTypes.BIGINT, allowNull: true },
+  enabledAt: { type: DataTypes.DATE, allowNull: true }
+}, { ...timestamps, tableName: 'admin_two_factor' });
+
+const ContactMessage = sequelize.define('ContactMessage', {
+  id,
+  name: { type: DataTypes.STRING(120), allowNull: false },
+  email: { type: DataTypes.STRING(255), allowNull: false },
+  subject: { type: DataTypes.STRING(200), allowNull: false },
+  message: { type: DataTypes.TEXT, allowNull: false },
+  language: { type: DataTypes.ENUM('ar', 'en', 'fr'), allowNull: false, defaultValue: 'ar' },
+  status: { type: DataTypes.ENUM('new', 'read', 'replied', 'archived'), allowNull: false, defaultValue: 'new' }
+}, { ...timestamps, tableName: 'contact_messages', indexes: [{ fields: ['status', 'createdAt'] }] });
+
+const NewsletterSubscriber = sequelize.define('NewsletterSubscriber', {
+  id,
+  email: { type: DataTypes.STRING(255), allowNull: false, unique: true },
+  language: { type: DataTypes.ENUM('ar', 'en', 'fr'), allowNull: false, defaultValue: 'ar' },
+  status: { type: DataTypes.ENUM('pending', 'confirmed', 'unsubscribed'), allowNull: false, defaultValue: 'pending' },
+  confirmTokenHash: { type: DataTypes.STRING(64), allowNull: true },
+  confirmExpiresAt: { type: DataTypes.DATE, allowNull: true },
+  confirmedAt: { type: DataTypes.DATE, allowNull: true },
+  unsubscribedAt: { type: DataTypes.DATE, allowNull: true }
+}, { ...timestamps, tableName: 'newsletter_subscribers', indexes: [{ fields: ['status'] }] });
+
+const Favorite = sequelize.define('Favorite', {
+  id,
+  userId: {
+    type: DataTypes.INTEGER,
+    allowNull: false,
+    references: { model: 'users', key: 'id' },
+    onDelete: 'CASCADE'
+  },
+  targetType: { type: DataTypes.ENUM('story', 'book'), allowNull: false },
+  targetId: { type: DataTypes.INTEGER, allowNull: false }
+}, { ...timestamps, tableName: 'favorites', indexes: [{ unique: true, fields: ['userId', 'targetType', 'targetId'] }] });
+
 const models = {
   Collection, Story, StoryPart, StoryPartBlock, StoryVideo, Quiz, Question, QuizOption, QuizAttempt, ReadingProgress,
   Book, SlugRedirect, AdminPasswordReset, MediaAsset, StyleGuide, StoreCart, StoreCartItem, StoreOrder, StoreOrderItem, OrderInvoice,
@@ -1026,8 +1073,14 @@ const models = {
   CommunityEvent, EventEntry, Team, TeamMember, DonationCampaign, Donation, RecurringDonation, PromoCode, PromoCodeRedemption,
   EmailTemplate, ScheduledReminder, EmailDelivery, PolicyPage,
   StoreOrderEvent, StripeEvent, PaypalEvent, DownloadToken, DownloadLog, SecurityEvent,
-  DonationTier, CampaignItem, DistributionPlace, CampaignUpdate, StorageDeletionJob
+  DonationTier, CampaignItem, DistributionPlace, CampaignUpdate, StorageDeletionJob,
+  AdminTwoFactor, ContactMessage, NewsletterSubscriber, Favorite
 };
+
+sequelize.models.User.hasOne(AdminTwoFactor, { foreignKey: 'userId', as: 'twoFactor' });
+AdminTwoFactor.belongsTo(sequelize.models.User, { foreignKey: 'userId', as: 'user' });
+sequelize.models.User.hasMany(Favorite, { foreignKey: 'userId', as: 'favorites' });
+Favorite.belongsTo(sequelize.models.User, { foreignKey: 'userId', as: 'user' });
 
 Collection.hasMany(Story, { foreignKey: 'collectionId', as: 'stories' });
 Story.belongsTo(Collection, { foreignKey: 'collectionId', as: 'collection' });

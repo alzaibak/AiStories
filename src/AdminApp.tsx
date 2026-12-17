@@ -27,6 +27,7 @@ import {
   AdminStoriesPage
 } from '@/pages/stories/AdminDashboardPages';
 import { AdminChangePasswordPage, AdminPasswordResetPage, AdminRegisterPage, AdminUsersPage } from '@/pages/stories/AdminAccountPages';
+import { AdminContactMessagesPage, AdminSiteSettingsPage, AdminTwoFactorPage } from '@/pages/stories/AdminSitePages';
 import { AdminReturnDetailPage, AdminReturnsPage, AdminReturnSettingsPage } from '@/pages/stories/AdminReturnsPages';
 import {
   AdminLoginPage,
@@ -101,6 +102,9 @@ export default function AdminApp() {
               <Route path="system/emails" element={<AdminEmailTemplatesPage />} />
               <Route path="system/policy" element={<AdminPolicyPage />} />
               <Route path="system/security" element={<AdminSecurityLogPage />} />
+              <Route path="system/2fa" element={<AdminTwoFactorPage />} />
+              <Route path="system/site" element={<AdminSiteSettingsPage />} />
+              <Route path="system/contact-messages" element={<AdminContactMessagesPage />} />
               <Route path="system" element={<AdminRedirect to="/admin" />} />
               <Route path="*" element={<NotFound />} />
             </Route>

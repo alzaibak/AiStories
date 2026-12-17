@@ -3,6 +3,7 @@ import { useStoryAuth } from '@/contexts/StoryAuthContext';
 import { api } from '@/lib/api';
 import { useAdminLanguage } from '@/hooks/useLanguage';
 import { SITE_LANGUAGES, translateText as t, type SiteLanguage } from '@/lib/localization';
+import { LEGAL_DOCUMENTS, type LegalCode } from '@/lib/legalDocuments';
 
 type Language = SiteLanguage;
 const languages: Language[] = SITE_LANGUAGES;
@@ -501,6 +502,15 @@ export function AdminSecurityLogPage() {
   const [summary, setSummary] = useState<{ critical: number; high: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [actionLogs, setActionLogs] = useState<Array<{ id: number; userId: number | null; action: string; entityType: string; entityId: string | null; ipAddress: string | null; createdAt: string }>>([]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve(api.get<{ items: Array<{ id: number; userId: number | null; action: string; entityType: string; entityId: string | null; ipAddress: string | null; createdAt: string }> }>('/admin/action-logs?limit=25'))
+      .then((result) => { if (active && result && Array.isArray(result.items)) setActionLogs(result.items); })
+      .catch(() => { /* journal optionnel */ });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -534,6 +544,29 @@ export function AdminSecurityLogPage() {
     {loading ? <p className="text-sm text-slate-500">جارٍ التحميل…</p> : <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white"><table className="w-full min-w-[52rem] text-sm"><thead className="bg-slate-50 text-start"><tr><th className="p-3 text-start">التاريخ</th><th className="p-3 text-start">النوع</th><th className="p-3 text-start">الخطورة</th><th className="p-3 text-start">المستخدم</th><th className="p-3 text-start">المسار</th><th className="p-3 text-start">السبب</th></tr></thead><tbody>{items.map((event) => <tr key={event.id} className="border-t border-slate-100 align-top"><td className="whitespace-nowrap p-3 text-slate-500">{new Date(event.createdAt).toLocaleString(language)}</td><td className="p-3 font-mono text-xs" dir="ltr">{event.type}</td><td className="p-3"><span className={`rounded-full px-2 py-1 text-xs font-bold ${event.severity === 'critical' ? 'bg-red-100 text-red-800' : event.severity === 'high' ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-700'}`}>{event.severity}</span></td><td className="p-3">{event.user ? `${event.user.name} (${event.user.email})` : '—'}</td><td className="p-3 font-mono text-xs" dir="ltr">{event.method} {event.route}</td><td className="p-3 text-slate-600">{event.reason}{event.ip ? ` · ${event.ip}` : ''}</td></tr>)}</tbody></table></div>}
     {!loading && !items.length && <p className="rounded-xl bg-slate-50 p-5 text-slate-600">لا توجد أحداث مطابقة.</p>}
     <Pager page={page} total={total} onPage={setPage} language={language} />
+    <section className={cardClass}>
+      <h2 className="text-lg font-bold">{t('سجل إجراءات الإدارة', language)}</h2>
+      {!actionLogs.length ? <p className="mt-3 text-sm text-slate-500">{t('لا توجد إجراءات مسجلة بعد.', language)}</p> : (
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full min-w-[40rem] text-sm">
+            <thead className="bg-slate-50 text-start"><tr>
+              <th className="p-2 text-start">{t('التاريخ', language)}</th>
+              <th className="p-2 text-start">{t('الإجراء', language)}</th>
+              <th className="p-2 text-start">{t('الكيان', language)}</th>
+              <th className="p-2 text-start">{t('المستخدم', language)}</th>
+            </tr></thead>
+            <tbody>{actionLogs.map((entry) => (
+              <tr key={entry.id} className="border-t border-slate-100">
+                <td className="whitespace-nowrap p-2 text-xs text-slate-500">{new Date(entry.createdAt).toLocaleString(language)}</td>
+                <td className="p-2 font-mono text-xs" dir="ltr">{entry.action}</td>
+                <td className="p-2 font-mono text-xs" dir="ltr">{entry.entityType}{entry.entityId ? ` #${entry.entityId}` : ''}</td>
+                <td className="p-2 text-xs text-slate-500">{entry.userId ?? '—'}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+    </section>
   </AdminPage>;
 }
 
@@ -898,22 +931,30 @@ type PolicyText = Record<Language, { title: string; body: string }>;
 function blankPolicy(): PolicyText {
   return { ar: { title: '', body: '' }, en: { title: '', body: '' }, fr: { title: '', body: '' } };
 }
+type PolicyCode = 'sources' | 'representation' | LegalCode;
 export function AdminPolicyPage() {
   const language = useAdminLanguage();
   const { user } = useStoryAuth();
-  const [code, setCode] = useState<'sources' | 'representation'>('sources');
+  const [code, setCode] = useState<PolicyCode>('sources');
   const [translations, setTranslations] = useState(blankPolicy());
   const [activeLanguage, setActiveLanguage] = useState<Language>('ar');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => {
-    api.get<Array<{ code: string; translations: PolicyText }>>('/admin/system/policy')
-      .then((pages) => {
-        const page = pages.find((item) => item.code === code);
-        setTranslations(page?.translations || blankPolicy());
-      })
-      .catch((caught) => setError(caught instanceof Error ? caught.message : t('تعذر تحميل سياسة النشر.', language)));
+    let active = true;
+    Promise.all([
+      api.get<Array<{ code: string; translations: PolicyText }>>('/admin/system/policy'),
+      api.get<Array<{ code: string; translations: PolicyText }>>('/admin/system/policy-defaults').catch(() => [])
+    ]).then(([pages, defaultsList]) => {
+      if (!active) return;
+      const defaultsByCode = Object.fromEntries(defaultsList.map((item) => [item.code, item.translations])) as Partial<Record<PolicyCode, PolicyText>>;
+      const page = pages.find((item) => item.code === code);
+      setTranslations(page?.translations || defaultsByCode[code] || blankPolicy());
+    }).catch((caught) => {
+      if (active) setError(caught instanceof Error ? caught.message : t('تعذر تحميل سياسة النشر.', language));
+    });
+    return () => { active = false; };
   }, [code, language]);
 
   async function save(event: FormEvent) {
@@ -933,7 +974,7 @@ export function AdminPolicyPage() {
   if (!user || !['ADMIN', 'SUPER_ADMIN'].includes(user.role)) return <AdminPage title="سياسة التصوير والمراجعة"><AccessDenied /></AdminPage>;
   return <AdminPage title="سياسة التصوير والمراجعة">
     <form onSubmit={save} className={`${cardClass} space-y-4`}>
-      <label className="block text-sm font-semibold">{t('القسم', language)}<select value={code} onChange={(event) => setCode(event.target.value as typeof code)} className={fieldClass}><option value="sources">{t('المصادر والمراجعة', language)}</option><option value="representation">{t('التصوير والتمثيل', language)}</option></select></label>
+      <label className="block text-sm font-semibold">{t('القسم', language)}<select value={code} onChange={(event) => setCode(event.target.value as PolicyCode)} className={fieldClass}><option value="sources">{t('المصادر والمراجعة', language)}</option><option value="representation">{t('التصوير والتمثيل', language)}</option>{LEGAL_DOCUMENTS.map((document) => <option key={document.code} value={document.code}>{document.label[language]}</option>)}</select></label>
       <div className="flex gap-2 border-b">{languages.map((value) => <button key={value} type="button" onClick={() => setActiveLanguage(value)} className={`border-b-2 px-3 py-2 font-bold ${activeLanguage === value ? 'border-emerald-800' : 'border-transparent'}`}>{value.toUpperCase()}</button>)}</div>
       <label className="block text-sm font-semibold">{t('العنوان', language)}<input required={activeLanguage === 'ar'} value={translations[activeLanguage].title} onChange={(event) => setTranslations((current) => ({ ...current, [activeLanguage]: { ...current[activeLanguage], title: event.target.value } }))} className={fieldClass} /></label>
       <label className="block text-sm font-semibold">{t('النص', language)}<textarea required={activeLanguage === 'ar'} rows={10} value={translations[activeLanguage].body} onChange={(event) => setTranslations((current) => ({ ...current, [activeLanguage]: { ...current[activeLanguage], body: event.target.value } }))} className={fieldClass} /></label>

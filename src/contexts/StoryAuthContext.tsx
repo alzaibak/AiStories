@@ -50,7 +50,8 @@ interface AuthContextValue {
   verifyPasswordResetCode: (email: string, code: string, accountType: 'reader' | 'admin') => Promise<string>;
   resetPassword: (email: string, password: string, resetToken: string, accountType: 'reader' | 'admin') => Promise<string>;
   adminLogin: (email: string, password: string) => Promise<string>;
-  verifyAdminCode: (email: string, code: string) => Promise<void>;
+  verifyAdminCode: (email: string, code: string) => Promise<{ requiresTwoFactor: boolean }>;
+  verifyAdminTwoFactor: (code: string) => Promise<void>;
   requestReaderRegistrationCode: (email: string, language: 'ar' | 'en' | 'fr') => Promise<string>;
   verifyReaderRegistrationCode: (email: string, code: string) => Promise<string>;
   registerReader: (data: { firstName: string; lastName: string; email: string; password: string; language: 'ar' | 'en' | 'fr' }, verificationToken: string) => Promise<string>;
@@ -160,8 +161,19 @@ export function StoryAuthProvider({ children }: { children: ReactNode }) {
   };
 
   const verifyAdminCode = async (email: string, code: string) => {
-    const response = await api.post<{ user: PlatformUser; csrfToken?: string }>('/admin/auth/verify-code', { email, code });
-    setUser(response.user);
+    const response = await api.post<{ user?: PlatformUser; csrfToken?: string; requiresTwoFactor?: boolean }>('/admin/auth/verify-code', { email, code });
+    if (response?.requiresTwoFactor) {
+      // Le code e-mail est validé, mais la session attend le code FA (TOTP).
+      return { requiresTwoFactor: true };
+    }
+    setUser(response.user as PlatformUser);
+    setError(null);
+    await refreshUser();
+    return { requiresTwoFactor: false };
+  };
+
+  const verifyAdminTwoFactor = async (code: string) => {
+    await api.post('/admin/auth/2fa/verify', { code });
     setError(null);
     await refreshUser();
   };
@@ -201,7 +213,7 @@ export function StoryAuthProvider({ children }: { children: ReactNode }) {
 
   return <StoryAuthContext.Provider value={{
     user, isLoading, error, login, requestPasswordResetCode, verifyPasswordResetCode, resetPassword,
-    adminLogin, verifyAdminCode,
+    adminLogin, verifyAdminCode, verifyAdminTwoFactor,
     requestReaderRegistrationCode, verifyReaderRegistrationCode, registerReader,
     logout, refreshUser, subscription
   }}>{children}</StoryAuthContext.Provider>;

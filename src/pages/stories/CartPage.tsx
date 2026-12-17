@@ -21,6 +21,8 @@ export function CartPage() {
   const [promoCode, setPromoCode] = useState('');
   const [digitalConsent, setDigitalConsent] = useState(false);
   const [consentError, setConsentError] = useState<string | null>(null);
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [termsError, setTermsError] = useState<string | null>(null);
   const [shippingAddress, setShippingAddress] = useState({ name: '', line1: '', city: '', postalCode: '', country: '', phone: '' });
   const [savedAddressSource, setSavedAddressSource] = useState<'profile' | 'order' | null>(null);
 
@@ -161,6 +163,11 @@ export function CartPage() {
   async function checkout(event: FormEvent) {
     event.preventDefault();
     if (!cart.items.length) return;
+    setTermsError(null);
+    if (!termsAccepted) {
+      setTermsError(t('يجب الموافقة على الشروط العامة للبيع قبل المتابعة.', language));
+      return;
+    }
     // No digital or physical order is paid inside the native shell: the store
     // billing rules apply to e-books and subscriptions, and a Stripe redirect
     // would leave the WebView for the website. The cart stays usable as a list.
@@ -311,6 +318,13 @@ export function CartPage() {
               </select>
               : <input required placeholder="رمز الدولة (FR)" minLength={2} maxLength={2} value={shippingAddress.country} onChange={(event) => { const country = event.target.value.toUpperCase(); storePreferredShippingCountry(country); setShippingAddress({ ...shippingAddress, country }); }} className="rounded-xl border border-line px-3 py-2.5 uppercase" />}<input required placeholder="الهاتف" value={shippingAddress.phone} onChange={(event) => setShippingAddress({ ...shippingAddress, phone: event.target.value })} className="rounded-xl border border-line px-3 py-2.5" /></div></fieldset>}
         {cart.items.some((item) => item.format === 'ebook' || (item.format === 'mystery_box' && item.requiresDigitalConsent)) && <div><label className={`flex items-start gap-2 rounded-xl border p-3 text-xs leading-6 text-brand-ink ${consentError ? 'border-danger bg-danger-soft' : 'border-transparent bg-brand-soft'}`}><input type="checkbox" checked={digitalConsent} onChange={(event) => { setDigitalConsent(event.target.checked); if (event.target.checked) setConsentError(null); }} className="mt-1" />أوافق على البدء الفوري في تنزيل الكتب الإلكترونية، وأعلم أن حق التراجع عن المحتوى الرقمي يسقط بعد بدء التنزيل.</label>{consentError && <p role="alert" className="mt-2 text-sm font-semibold text-danger">{consentError}</p>}</div>}
+        <div>
+          <label className={`flex items-start gap-2 rounded-xl border p-3 text-xs leading-6 text-brand-ink ${termsError ? 'border-danger bg-danger-soft' : 'border-transparent bg-brand-soft'}`}>
+            <input type="checkbox" checked={termsAccepted} onChange={(event) => { setTermsAccepted(event.target.checked); if (event.target.checked) setTermsError(null); }} className="mt-1" />
+            <span>{t('أوافق على الشروط العامة للبيع (CGV) وأقرّ بأنني اطلعت على سياسة الإرجاع.', language)} <Link to="/cgv" className="font-semibold underline">{t('قراءة الشروط العامة', language)}</Link></span>
+          </label>
+          {termsError && <p role="alert" className="mt-2 text-sm font-semibold text-danger">{termsError}</p>}
+        </div>
         <button type="submit" disabled={checkingOut || !cart.items.length} className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-brand px-5 py-3.5 font-semibold text-brand-on disabled:opacity-50"><CreditCard size={17} /> {checkingOut ? 'جارٍ تحويلك للدفع…' : paymentMethod === 'paypal' ? 'الدفع عبر PayPal' : 'إتمام الدفع الآمن'}</button>
         <p className="text-center text-xs leading-6 text-ink-muted"><ShieldCheck size={13} className="inline" /> {paymentMethod === 'paypal' ? 'يُحوَّل المبلغ ويُؤكَّد على الخادم بعد موافقة PayPal.' : 'دفع آمن عبر Stripe. لا نحتفظ ببيانات البطاقة.'}</p>
       </form>

@@ -2286,8 +2286,20 @@ router.get('/donation-campaigns', async (req, res, next) => {
 router.get('/policy/:code', async (req, res, next) => {
   try {
     const code = String(req.params.code || '').trim();
-    const page = await PolicyPage.findOne({ where: { code } });
     const language = requestedLanguage(req.query.lang);
+    // Pages légales : le fichier local prime (aucune écriture en base).
+    const { findLegalDocument } = require('../utils/legalDocuments');
+    if (findLegalDocument(code)) {
+      const { getLegalDocumentOverride } = require('../utils/localSettings');
+      const override = getLegalDocumentOverride(code);
+      if (override) {
+        return res.json({
+          code,
+          ...(override[language] || override.ar || { title: '', body: '' })
+        });
+      }
+    }
+    const page = await PolicyPage.findOne({ where: { code } });
     res.json({
       code,
       ...(page?.translations?.[language] || page?.translations?.ar || { title: '', body: '' })
@@ -2579,7 +2591,21 @@ router.get('/admin/system/email-deliveries', authenticate, allowRoles('ADMIN', '
 
 router.get('/admin/system/policy', authenticate, allowRoles('ADMIN', 'SUPER_ADMIN'), async (req, res, next) => {
   try {
-    res.json(await PolicyPage.findAll({ order: [['code', 'ASC']] }));
+    const { LEGAL_CODES } = require('../utils/legalDocuments');
+    const { readSiteSettings } = require('../utils/localSettings');
+    const pages = await PolicyPage.findAll({ order: [['code', 'ASC']] });
+    const overrides = readSiteSettings().legalDocuments || {};
+    const rows = pages
+      .filter((page) => !LEGAL_CODES.includes(page.code))
+      .map((page) => page.toJSON ? page.toJSON() : page);
+    for (const code of LEGAL_CODES) {
+      if (overrides[code]) {
+        rows.push({ id: null, code, translations: overrides[code], updatedBy: null, storage: 'local' });
+      }
+    }
+    rows.sort((left, right) => String(left.code).localeCompare(String(right.code)));
+    res.set('Cache-Control', 'private, no-store');
+    res.json(rows);
   } catch (error) {
     next(error);
   }
@@ -2589,6 +2615,15 @@ router.put('/admin/system/policy/:code', authenticate, allowRoles('ADMIN', 'SUPE
   try {
     const code = String(req.params.code).trim().toLowerCase();
     if (!/^[a-z0-9_-]{2,80}$/.test(code)) return res.status(400).json({ message: 'Code de politique invalide.' });
+    const { findLegalDocument } = require('../utils/legalDocuments');
+    if (findLegalDocument(code)) {
+      // Les mentions légales, CGV, confidentialité et cookies sont stockées
+      // dans le fichier local, jamais en base de données.
+      const { saveLegalDocumentOverride } = require('../utils/localSettings');
+      const saved = saveLegalDocumentOverride(code, req.body.translations, req.user.id);
+      await recordAudit(req, 'UPDATE_POLICY_PAGE', 'SiteSettings', code, { storage: 'local' });
+      return res.json({ code, translations: saved.legalDocuments[code], storage: 'local' });
+    }
     const [page, created] = await PolicyPage.findOrCreate({
       where: { code },
       defaults: { code, translations: req.body.translations, updatedBy: req.user.id }

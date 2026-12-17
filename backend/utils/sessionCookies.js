@@ -55,9 +55,9 @@ function cookieAttributes(req, user) {
   };
 }
 
-function setSessionCookies(req, res, user) {
+function setSessionCookies(req, res, user, options = {}) {
   const attributes = cookieAttributes(req, user);
-  const token = createSessionToken(user);
+  const token = createSessionToken(user, options);
   const csrfToken = crypto.randomBytes(32).toString('base64url');
   res.cookie(SESSION_COOKIE, token, { ...attributes, httpOnly: true });
   res.cookie(CSRF_COOKIE, csrfToken, { ...attributes, httpOnly: false });

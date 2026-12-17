@@ -12,6 +12,7 @@ import { pluralMinutes, pluralParts } from '@/lib/plural';
 import { useSiteLanguage } from '@/hooks/useLanguage';
 import { SiteLayout, StoryPartStatus, readingOrderCopy, retentionCopy, Link, ReadingProgressEntry, ProfileSummary, StorySummary, useRemote, Container, StoryDetailSkeleton, ErrorState } from './StoryPlatform';
 import { SubscriptionPlansDialog } from './SubscriptionPlansDialog';
+import { FavoriteButton } from '@/components/FavoriteButton';
 
 export function StoryDetailPage() {
   const { slug = '' } = useParams();
@@ -160,6 +161,7 @@ export function StoryDetailPage() {
                 <div className="min-w-0">
                   <p className="ds-eyebrow">{sourceLabel}</p>
                   <h1 dir="auto" className="font-display mt-3 text-[2.6rem] leading-[1.28] text-ink sm:text-[3.5rem] sm:leading-[1.2]">{story.title}</h1>
+                  <div className="mt-3"><FavoriteButton targetType="story" targetId={story.id} language={language} /></div>
                   <p dir="auto" className="mt-4 line-clamp-2 max-w-[38rem] font-reading text-[1.375rem] leading-[1.9] text-ink-muted">{story.summary || story.hook}</p>
 
                   <p className="mt-5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-ink-muted">

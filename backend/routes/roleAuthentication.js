@@ -1,7 +1,7 @@
 const router = require('express').Router();
 const jwt = require('jsonwebtoken');
 const crypto = require('node:crypto');
-const { User, EmailAuthChallenge, Subscription, Plan, AdminPasswordReset } = require('../models');
+const { User, EmailAuthChallenge, Subscription, Plan, AdminPasswordReset, AdminTwoFactor } = require('../models');
 const { hashPassword, hashPrivilegedPassword, verifyPassword } = require('../utils/security');
 const { authenticate, allowRoles } = require('../middleware/authorization');
 const { setSessionCookies, clearSessionCookies, getCsrfCookie } = require('../utils/sessionCookies');
@@ -968,6 +968,24 @@ router.post('/admin/auth/verify-code', validateBody(verificationSchema), async (
     result.challenge.consumedAt = new Date();
     await result.challenge.save({ transaction });
     await transaction.commit();
+    let twoFactor = null;
+    if (AdminTwoFactor && typeof AdminTwoFactor.findByPk === 'function') {
+      try {
+        twoFactor = await AdminTwoFactor.findByPk(user.id);
+      } catch (error) {
+        // Table absente (base pas encore migrée ou schéma de test réduit) :
+        // le code FA est simplement considéré comme non activé.
+        const missingTable = error?.parent?.code === 'ER_NO_SUCH_TABLE' || error?.original?.code === 'ER_NO_SUCH_TABLE';
+        if (!missingTable) throw error;
+      }
+    }
+    if (twoFactor?.enabled) {
+      // Le mot de passe et le code e-mail sont validés, mais la session reste
+      // bloquée sur les routes 2FA jusqu’à la saisie du code TOTP.
+      const csrfToken = setSessionCookies(req, res, user, { twoFactorPending: true });
+      await recordAudit({ actor: user, ip: req.ip }, 'ADMIN_LOGIN_2FA_PENDING', 'User', user.id);
+      return res.json({ requiresTwoFactor: true, user: publicUser(user), csrfToken });
+    }
     const csrfToken = setSessionCookies(req, res, user);
     await recordAudit({ actor: user, ip: req.ip }, 'ADMIN_LOGIN', 'User', user.id);
     res.json({ user: publicUser(user), csrfToken });

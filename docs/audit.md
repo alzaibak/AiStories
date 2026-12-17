@@ -409,7 +409,7 @@ Chaque lot peut être livré seul, dans l'ordre proposé (les lots 1 et 2 sont �
 
 ## Annexe A — Inventaire des routes API
 
-283 enregistrements générés mécaniquement depuis `backend/routes/*.js`. Colonne « Garde » : `public` = aucune authentification, `authenticate` = JWT seul, `...admins`/`...readers`/`...contentEditors`/`...publishers`/`...reviewers` = tableaux `[authenticate, allowRoles(...)]` du fichier, `allowRoles(...)` = garde inline.
+283 enregistrements générés mécaniquement depuis `backend/routes/*.js`. Colonne « Garde » : `public` = aucune authentification, `authenticate` = JWT seul, `...admins`/`...readers`/`...contentEditors`/`...publishers`/`...reviewers` = tableaux `[authenticate, allowRoles(...)]` du fichier, `allowRoles(...)` = garde inline. Pour `GET /downloads/:token`, la garde décrit l’autorisation : jeton opaque à usage unique et livre visible (non archivé et publié).
 
 > Les routes de `storyPlatform.js` marquées ⚠️ sont **masquées** par `badges.js` / `donationPlans.js` (cf. **E1**) : elles ne sont jamais servies.
 
@@ -640,7 +640,7 @@ Chaque lot peut être livré seul, dans l'ordre proposé (les lots 1 et 2 sont �
 | GET | `/books/:slug/access` | authenticate |
 | GET | `/books/:slug/download` | authenticate |
 | POST | `/books/:slug/download-token` | authenticate |
-| GET | `/downloads/:token` | public |
+| GET | `/downloads/:token` | jeton opaque à usage unique ; livre visible (non archivé et publié) |
 | GET | `/books/:slug/local-download` | authenticate |
 | GET | `/books/:slug/sample-download` | authenticate |
 | GET | `/media-assets/:id/url` | optionalAuthenticate |

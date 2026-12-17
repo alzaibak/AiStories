@@ -9,6 +9,7 @@ import { useSiteLanguage } from '@/hooks/useLanguage';
 import { deliverEbook, fetchEbookBlob, getOfflineEbook, hasOfflineEbook, saveEbookOffline } from '@/lib/offline/ebooks';
 import { isNativeApp } from '@/lib/offline/runtime';
 import { SiteLayout, Link, useLocalizedNavigate, BookFormat, BookSummary, bookFormats, bookLanguageLabel, useRemote, Container, BookCard, formatPrice, LoadingState, BookGridSkeleton, ErrorState, EmptyState, readPreferredShippingCountry, storePreferredShippingCountry, readGuestCart, writeGuestCart, countryLabel } from './StoryPlatform';
+import { FavoriteButton } from '@/components/FavoriteButton';
 
 export function BooksPage() {
   const { data: books, loading, error } = useRemote<BookSummary[]>('/books?limit=100');
@@ -274,6 +275,7 @@ export function BookDetailPage() {
       <div className="self-center">
         <p className="text-sm font-semibold text-brand-ink">من متجر الحكايات</p>
         <h1 className="mt-3 text-3xl font-semibold leading-relaxed text-brand-ink">{book.title}</h1>
+        <div className="mt-3"><FavoriteButton targetType="book" targetId={book.id} language={language} /></div>
         {book.description && <div className="mt-5">
           <p className="text-sm font-semibold text-brand-ink">عن الكتاب</p>
           <p className="mt-2 whitespace-pre-line leading-8 text-ink-muted">{book.description}</p>

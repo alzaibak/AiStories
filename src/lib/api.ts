@@ -313,6 +313,10 @@ export async function request<T>(path: string, init: RequestInit = {}, bearerTok
         await refreshCsrfToken();
         return request(path, init, bearerToken, true);
       }
+      // Code FA administrateur expiré ou en attente : l'interface redemande le code.
+      if (response.status === 403 && body?.code === 'TWO_FACTOR_REQUIRED' && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('admin-2fa-required', { detail: { expired: Boolean(body.expired) } }));
+      }
       throw apiErrorFromResponse(response.status, body, {
         path,
         language,
@@ -486,5 +490,8 @@ export const api = {
       headers: { Authorization: `Bearer ${bearerToken}` }
     }, bearerToken),
   getBlob: (path: string) => requestBlob(path),
-  delete: <T>(path: string) => request<T>(path, { method: 'DELETE' })
+  delete: <T>(path: string, body?: unknown) => request<T>(path, {
+    method: 'DELETE',
+    ...(body === undefined ? {} : { body: JSON.stringify(body) })
+  })
 };

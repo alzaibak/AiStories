@@ -39,6 +39,8 @@ const ReaderAuthPage = lazy(() => import('@/pages/stories/ReaderAuthPages').then
 const PricingPage = lazy(() => import('@/pages/stories/PricingPages').then((module) => ({ default: module.PricingPage })));
 const StoryRequestPage = lazy(() => import('@/pages/stories/PricingPages').then((module) => ({ default: module.StoryRequestPage })));
 const PolicyPage = lazy(() => import('@/pages/stories/PolicyPages').then((module) => ({ default: module.PolicyPage })));
+const LegalPage = lazy(() => import('@/pages/stories/LegalPages').then((module) => ({ default: module.LegalPage })));
+const ContactPage = lazy(() => import('@/pages/stories/ContactPage').then((module) => ({ default: module.ContactPage })));
 const ReturnsPolicyRoute = lazy(() => import('@/pages/stories/ReturnsPolicyPage').then((module) => ({ default: module.ReturnsPolicyRoute })));
 const CheckoutResultPage = lazy(() => import('@/pages/stories/CheckoutPages').then((module) => ({ default: module.CheckoutResultPage })));
 const OrderThankYouPage = lazy(() => import('@/pages/stories/CheckoutPages').then((module) => ({ default: module.OrderThankYouPage })));
@@ -186,6 +188,11 @@ export default function App() {
             <Route path="policy/sources" element={<Load variant="panel"><PolicyPage kind="sources" /></Load>} />
             <Route path="policy/depiction" element={<Load variant="panel"><PolicyPage kind="depiction" /></Load>} />
             <Route path="policy/returns" element={<Load variant="panel"><ReturnsPolicyRoute /></Load>} />
+            <Route path="mentions-legales" element={<Load variant="panel"><LegalPage code="legal-notice" /></Load>} />
+            <Route path="cgv" element={<Load variant="panel"><LegalPage code="terms-of-sale" /></Load>} />
+            <Route path="confidentialite" element={<Load variant="panel"><LegalPage code="privacy-policy" /></Load>} />
+            <Route path="cookies" element={<Load variant="panel"><LegalPage code="cookie-policy" /></Load>} />
+            <Route path="contact" element={<Load variant="panel"><ContactPage /></Load>} />
             <Route path="account/returns/:returnId" element={<Load variant="panel"><ReturnTrackingPage /></Load>} />
             <Route path="design" element={<Load variant="panel"><DesignSystemPage /></Load>} />
             <Route path="workspace" element={<Navigate to="../account" replace />} />

@@ -14,6 +14,7 @@ import {
   Heart,
   Home,
   Image,
+  KeyRound,
   Library,
   Mail,
   MessageSquare,
@@ -23,6 +24,7 @@ import {
   RotateCcw,
   ScrollText,
   Search,
+  Settings,
   ShieldCheck,
   ShoppingBag,
   Tag,
@@ -31,8 +33,10 @@ import {
 } from 'lucide-react';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useStoryAuth } from '@/contexts/StoryAuthContext';
+import { api } from '@/lib/api';
 import { isSiteLanguage, translateText, type SiteLanguage } from '@/lib/localization';
 import { FormErrorSummary, type FormFieldError } from '@/lib/adminFormErrors';
+import { useSiteSettings } from '@/lib/siteSettings';
 
 type AdminLanguage = SiteLanguage;
 
@@ -46,7 +50,10 @@ const navigation: Array<{
 }> = [
   {
     title: 'لوحة الإدارة',
-    links: [{ label: 'نظرة عامة', to: '', icon: Home }]
+    links: [
+      { label: 'نظرة عامة', to: '', icon: Home },
+      { label: 'التحقق بخطوتين', to: 'system/2fa', icon: KeyRound }
+    ]
   },
   {
     title: 'المحتوى',
@@ -90,6 +97,8 @@ const navigation: Array<{
     title: 'النظام',
     links: [
       { label: 'المستخدمون والأدوار', to: 'system/users', icon: Users },
+      { label: 'رسائل الاتصال', to: 'system/contact-messages', icon: MessageSquare },
+      { label: 'إعدادات الموقع', to: 'system/site', icon: Settings },
       { label: 'التذكيرات والقوالب', to: 'system/emails', icon: Mail },
       { label: 'سجل الأمان', to: 'system/security', icon: ShieldCheck },
       { label: 'سياسة التصوير والمراجعة', to: 'system/policy', icon: ScrollText }
@@ -123,7 +132,10 @@ const knownRoutes: Array<{ path: string; label: string }> = [
   { path: '/admin/system/change-password', label: 'تغيير كلمة المرور' },
   { path: '/admin/system/emails', label: 'التذكيرات والقوالب' },
   { path: '/admin/system/security', label: 'سجل الأمان' },
-  { path: '/admin/system/policy', label: 'سياسة التصوير والمراجعة' }
+  { path: '/admin/system/policy', label: 'سياسة التصوير والمراجعة' },
+  { path: '/admin/system/2fa', label: 'التحقق بخطوتين' },
+  { path: '/admin/system/site', label: 'إعدادات الموقع' },
+  { path: '/admin/system/contact-messages', label: 'رسائل الاتصال' }
 ];
 
 function localizedText(text: string, language: AdminLanguage) {
@@ -156,6 +168,57 @@ export default function AdminLayout() {
     errors: [], message: '', suggestion: ''
   });
   const hasDedicatedSummary = /\/content\/(stories|quizzes|collections|parts|books)/.test(location.pathname);
+  const siteSettings = useSiteSettings();
+  const siteName = siteSettings.siteName?.[language] || localizedText('حكايات إسلامية', language);
+
+  // Code FA (TOTP) : état de vérification de la session admin (valable 1 h).
+  type TwoFactorStatus = { enabled: boolean; verified: boolean; verifiedUntil: string | null; remainingSeconds: number | null };
+  const [twoFactor, setTwoFactor] = useState<TwoFactorStatus | null>(null);
+  const [twoFactorCode, setTwoFactorCode] = useState('');
+  const [twoFactorError, setTwoFactorError] = useState<string | null>(null);
+  const [twoFactorBusy, setTwoFactorBusy] = useState(false);
+  const [clock, setClock] = useState(Date.now());
+  const adminRoles = ['ADMIN', 'SUPER_ADMIN', 'EDITOR', 'REVIEWER'];
+
+  useEffect(() => {
+    if (!user || !adminRoles.includes(user.role)) return;
+    let active = true;
+    Promise.resolve(api.get<TwoFactorStatus>('/admin/2fa/status'))
+      .then((result) => {
+        if (active && result && typeof result === 'object' && typeof result.enabled === 'boolean') setTwoFactor(result);
+      })
+      .catch(() => { /* page de connexion ou réseau : le serveur redemande le code si besoin */ });
+    const onRequired = () => setTwoFactor((current) => ({ enabled: true, verified: false, verifiedUntil: null, remainingSeconds: 0, ...(current || {}) }));
+    window.addEventListener('admin-2fa-required', onRequired);
+    return () => { active = false; window.removeEventListener('admin-2fa-required', onRequired); };
+  }, [user?.id, user?.role]);
+
+  useEffect(() => {
+    if (!twoFactor?.enabled || !twoFactor.verified) return;
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [twoFactor?.enabled, twoFactor?.verified]);
+
+  const remainingSeconds = twoFactor?.enabled && twoFactor.verified && twoFactor.verifiedUntil
+    ? Math.max(0, Math.ceil((new Date(twoFactor.verifiedUntil).getTime() - clock) / 1000))
+    : null;
+  const twoFactorRequired = Boolean(twoFactor?.enabled && (!twoFactor.verified || (remainingSeconds !== null && remainingSeconds <= 0)));
+
+  async function submitTwoFactor(event: FormEvent) {
+    event.preventDefault();
+    setTwoFactorBusy(true);
+    setTwoFactorError(null);
+    try {
+      const result = await api.post<TwoFactorStatus>('/admin/auth/2fa/verify', { code: twoFactorCode });
+      setTwoFactor({ enabled: true, verified: true, verifiedUntil: result?.verifiedUntil || null, remainingSeconds: result?.remainingSeconds ?? 3600 });
+      setTwoFactorCode('');
+      setClock(Date.now());
+    } catch (caught) {
+      setTwoFactorError(caught instanceof Error ? caught.message : localizedText('رمز التحقق غير صحيح.', language));
+    } finally {
+      setTwoFactorBusy(false);
+    }
+  }
 
   useEffect(() => {
     const onFormErrors = (event: Event) => {
@@ -185,14 +248,30 @@ export default function AdminLayout() {
   if (!isSuperAdmin && pathWithoutLocale === '/admin/system/change-password') {
     return <Navigate to={basePath} replace />;
   }
-  if (isReviewer && !['/admin', '/admin/content/review-queue'].includes(pathWithoutLocale)) {
+  if (isReviewer && !['/admin', '/admin/content/review-queue', '/admin/system/2fa'].includes(pathWithoutLocale)) {
     return <Navigate to={`${basePath}/content/review-queue`} replace />;
   }
   if (user.role === 'SUPER_ADMIN' && pathWithoutLocale === '/admin/content/review-queue') {
     return <Navigate to={basePath} replace />;
   }
-  if (isEditor && ['/admin/orders', '/admin/subscriptions', '/admin/system', '/admin/money', '/admin/community', '/admin/shop/mystery-boxes', '/admin/shop/returns'].some((path) => pathWithoutLocale.startsWith(path))) {
+  if (isEditor && pathWithoutLocale !== '/admin/system/2fa' && ['/admin/orders', '/admin/subscriptions', '/admin/system', '/admin/money', '/admin/community', '/admin/shop/mystery-boxes', '/admin/shop/returns'].some((path) => pathWithoutLocale.startsWith(path))) {
     return <Navigate to={basePath} replace />;
+  }
+  if (twoFactorRequired) {
+    return <div dir={isRtl ? 'rtl' : 'ltr'} lang={language} className="grid min-h-screen place-items-center bg-slate-50 px-4 text-slate-900">
+      <form onSubmit={submitTwoFactor} className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <span className="grid h-12 w-12 place-items-center rounded-2xl bg-emerald-50 text-emerald-900"><KeyRound size={22} aria-hidden="true" /></span>
+        <h1 className="mt-5 text-2xl font-black">{localizedText('التحقق بخطوتين', language)}</h1>
+        <p className="mt-2 text-sm leading-6 text-slate-600">{localizedText('أدخل رمز التطبيق المكوّن من 6 أرقام لفتح لوحة الإدارة.', language)}</p>
+        {twoFactorError && <p role="alert" className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-red-800">{twoFactorError}</p>}
+        <label className="mt-4 block text-sm font-semibold">{localizedText('رمز التطبيق (6 أرقام)', language)}
+          <input required autoFocus inputMode="numeric" pattern="[0-9]{6}" maxLength={6} dir="ltr" value={twoFactorCode} onChange={(event) => setTwoFactorCode(event.target.value.replace(/\D/g, ''))} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-center tracking-[0.5em]" />
+        </label>
+        <button disabled={twoFactorBusy || twoFactorCode.length !== 6} className="mt-4 w-full rounded-xl bg-emerald-900 px-4 py-3 text-sm font-bold text-white disabled:opacity-50">
+          {twoFactorBusy ? localizedText('جارٍ التحقق…', language) : localizedText('تحقق', language)}
+        </button>
+      </form>
+    </div>;
   }
   const matchedRoute = [...knownRoutes]
     .sort((a, b) => b.path.length - a.path.length)
@@ -212,7 +291,7 @@ export default function AdminLayout() {
     .map((group) => {
       if (isReviewer) {
         return group.title === 'لوحة الإدارة'
-          ? group
+          ? { ...group, links: group.links.filter(({ to }) => to !== 'system/2fa') }
           : group.title === 'المحتوى'
             ? { ...group, links: group.links.filter(({ to }) => to === 'content/review-queue') }
             : null;
@@ -250,7 +329,7 @@ export default function AdminLayout() {
   const sidebar = <div className={`flex h-full flex-col bg-emerald-950 text-white ${sidebarCollapsed ? 'w-20' : 'w-72'} transition-[width] duration-200`}>
     <div className={`flex h-16 items-center gap-3 border-b border-white/10 px-5 ${sidebarCollapsed ? 'justify-center px-2' : ''}`}>
       <BookOpen size={24} className="shrink-0 text-emerald-300" />
-      {!sidebarCollapsed && <span className="font-bold">{localizedText('حكايات إسلامية', language)}</span>}
+      {!sidebarCollapsed && <span className="font-bold">{siteName}</span>}
     </div>
     <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-5" aria-label={localizedText('التنقل الإداري', language)}>
       {visibleNavigation.map((group) => <section key={group.title}>
@@ -310,6 +389,12 @@ export default function AdminLayout() {
               <Search size={16} className="shrink-0 text-slate-400" />
               <input value={search} onChange={(event) => setSearch(event.target.value)} aria-label={localizedText('البحث في القصص', language)} placeholder={localizedText('البحث في القصص', language)} className="min-w-0 flex-1 bg-transparent text-sm outline-none" />
             </form>}
+            {twoFactor?.enabled && !twoFactorRequired && remainingSeconds !== null && (
+              <span className="hidden items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-900 sm:inline-flex" aria-live="polite">
+                <ShieldCheck size={14} aria-hidden="true" />
+                {localizedText('التحقق نشط:', language)} <span dir="ltr" className="font-mono">{String(Math.floor(remainingSeconds / 60)).padStart(2, '0')}:{String(remainingSeconds % 60).padStart(2, '0')}</span>
+              </span>
+            )}
             <a href={clientUrl} className="hidden items-center gap-1 whitespace-nowrap rounded-lg px-2 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50 xl:inline-flex">
               <ArrowUpRight size={16} aria-hidden="true" /> {localizedText('عرض الموقع', language)}
             </a>

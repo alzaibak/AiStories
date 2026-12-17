@@ -76,7 +76,7 @@
 ### 3.2 Au stockage et à la lecture
 
 - **Hors du dossier public** : un seul montage statique existe (`index.js:116`), il pointe sur `backend/public_uploads`. Vérifié en HTTP le 3 décembre sur l'app réelle : `../`, `%2f`, `%5c`, `/private_uploads/...`, `/uploads/private_uploads/...`, `/assets/...` renvoient tous **404** (une vraie couverture renvoie 200 pour servir de témoin).
-- **Accès contrôlé** : `/media-assets/:id/file` exige une clé `local/`, la confirmation de politique de représentation et `canAccessMedia` ; `/media-assets/:id/url` applique les mêmes contrôles ; les PDF passent par `consumeDownloadToken` (jeton haché, verrou, usage unique, 300 s) ou `canAccessBook` + quota de téléchargement.
+- **Accès contrôlé** : `/media-assets/:id/file` exige une clé `local/`, la confirmation de politique de représentation et `canAccessMedia` ; `/media-assets/:id/url` applique les mêmes contrôles ; les PDF passent par `consumeDownloadToken` (jeton haché, verrou, usage unique, 300 s) ou `canAccessBook` + quota de téléchargement. `/downloads/:token` vérifie aussi que le livre est visible (non archivé et publié) avant de consommer le jeton : un lien valide pour une fiche archivée répond `404` sans débiter le quota, tandis qu’un lien invalide, expiré ou révoqué répond toujours `403` d’abord.
 - **Liens courts** : les fichiers privés ne sortent jamais du serveur ; les routes renvoient une URL interne courte (`/books/:slug/local-download`, `/downloads/:token`, `/media-assets/:id/file`) et `res.download` force `attachment` et le type.
 - **En-têtes** : `helmet()` global (`X-Content-Type-Options: nosniff`), `res.download` pose `Content-Disposition: attachment`, les réponses privées portent `Cache-Control: private, no-store`.
 

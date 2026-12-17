@@ -209,6 +209,19 @@ async function sendTemplateEmail({
   preferencesUrl = null,
   attachments = []
 }) {
+  // Préférences d'e-mail : les envois marketing et rappels respectent le
+  // choix du compte avant tout chargement de modèle ou envoi SMTP.
+  if (userId && (preferenceCategory === 'marketing' || preferenceCategory === 'reminders')) {
+    try {
+      const { User } = require('../models');
+      if (User && typeof User.findByPk === 'function') {
+        const recipient = await User.findByPk(userId, { attributes: ['id', 'emailPreferences'] });
+        if (recipient && recipient.emailPreferences?.[preferenceCategory] === false) return false;
+      }
+    } catch {
+      /* La vérification de préférence ne doit jamais bloquer un envoi transactionnel. */
+    }
+  }
   const { EmailTemplate } = require('../models');
   const template = await EmailTemplate.findOne({ where: { code: templateCode, isActive: true } });
   if (!template) return false;

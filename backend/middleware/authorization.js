@@ -65,6 +65,31 @@ async function authenticate(req, res, next) {
     if (adminAreaRequest && (claims.aud !== 'admin' || !ADMIN_ROLES.includes(user.role))) {
       return res.status(403).json({ message: 'Une session administrateur valide est requise.' });
     }
+    // Code FA (TOTP) : un jeton en attente ou dont la vérification d'une heure
+    // est expirée ne donne accès qu'aux routes de vérification et d'identité.
+    const twoFactorRoute = /^\/api\/(?:v1\/)?admin\/(?:2fa(?:\/|$)|auth\/2fa\/verify(?:\?|$))/.test(req.originalUrl);
+    const identityRoute = /\/auth\/(?:me|logout)(?:\?|$)/.test(req.originalUrl);
+    if (claims.aud === 'admin' && ADMIN_ROLES.includes(user.role) && !twoFactorRoute && !identityRoute) {
+      if (claims.twoFactorPending) {
+        return res.status(403).json({
+          message: 'Saisissez le code de votre application d’authentification.',
+          code: 'TWO_FACTOR_REQUIRED',
+          twoFactorRequired: true
+        });
+      }
+      if (claims.twoFactorUntil !== undefined) {
+        const nowSeconds = Math.floor(Date.now() / 1000);
+        if (!Number.isFinite(Number(claims.twoFactorUntil)) || Number(claims.twoFactorUntil) <= nowSeconds) {
+          return res.status(403).json({
+            message: 'Votre vérification 2FA a expiré. Saisissez un nouveau code.',
+            code: 'TWO_FACTOR_REQUIRED',
+            twoFactorRequired: true,
+            expired: true
+          });
+        }
+      }
+    }
+    req.auth = claims;
     // Read-only story preview: admins, editors and reviewers may open a part
     // (and its quiz) from the public reader to check their work.
     const previewRequest = req.method === 'GET' &&
@@ -81,6 +106,8 @@ async function authenticate(req, res, next) {
       !/\/(?:auth\/me|auth\/password\/change|superadmin\/change-password)(?:\?|$)/.test(req.originalUrl)) {
       return res.status(403).json({ message: 'Un changement de mot de passe est obligatoire avant de continuer.', code: 'PASSWORD_CHANGE_REQUIRED' });
     }
+    // Un compte en attente de code FA ne peut pas non plus changer son mot de
+    // passe : la vérification 2FA passe toujours en premier.
     req.user = user;
     next();
   } catch (error) {

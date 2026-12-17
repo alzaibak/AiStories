@@ -2,7 +2,8 @@ const express = require('express');
 const compression = require('compression');
 const cors = require('cors');
 const helmet = require('helmet');
-const { rateLimit } = require('express-rate-limit');
+const crypto = require('node:crypto');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const swaggerUi = require('swagger-ui-express');
 const { apiErrorResponse, requestLanguage } = require('./utils/apiErrors');
 const { authenticate, allowRoles } = require('./middleware/authorization');
@@ -205,6 +206,22 @@ function authenticationRateLimit() {
     message: { message: 'Trop de tentatives. Réessayez dans quelques minutes.' }
   });
 }
+// Limiteur par compte (empreinte SHA-256 de l'e-mail) en plus du limiteur IP :
+// une attaque distribuée sur un même compte reste bloquée.
+function loginAccountRateLimit() {
+  return rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 20,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    keyGenerator: (req) => {
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      if (!email) return `ip:${ipKeyGenerator(req.ip)}`;
+      return `email:${crypto.createHash('sha256').update(email).digest('hex')}`;
+    },
+    message: { message: 'Trop de tentatives. Réessayez dans quelques minutes.', code: 'RATE_LIMITED' }
+  });
+}
 function codeSendingRateLimit() {
   return rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -240,7 +257,7 @@ app.use('/api/v1/cart', sensitiveActionRateLimit(60));
 app.use('/api/v1/donation-campaigns', sensitiveActionRateLimit(20));
 app.use('/api/v1/donations', sensitiveActionRateLimit(20));
 app.use('/api/v1/downloads', sensitiveActionRateLimit(30));
-app.use('/api/v1/auth/login', authenticationRateLimit());
+app.use('/api/v1/auth/login', authenticationRateLimit(), loginAccountRateLimit());
 app.use('/api/v1/auth/password/request-code', codeSendingRateLimit());
 app.use('/api/v1/reader/auth/register/request-code', codeSendingRateLimit());
 app.use('/api/v1/quizzes', rateLimit({
@@ -256,10 +273,17 @@ app.use('/api/v1/story-requests', rateLimit({
   legacyHeaders: false,
   message: { message: 'Trop de demandes. Réessayez plus tard.', code: 'RATE_LIMITED' }
 }));
+app.use('/api/v1/me/export-data', sensitiveActionRateLimit(10));
+app.use('/api/v1/me/account', sensitiveActionRateLimit(5));
+app.use('/api/v1/me/favorites', sensitiveActionRateLimit(60));
+app.use('/api/v1/contact', sensitiveActionRateLimit(5));
+app.use('/api/v1/newsletter', sensitiveActionRateLimit(10));
 app.use('/api/v1/auth/email/request-code', codeSendingRateLimit());
 app.use('/api/v1/admin/auth/register/request-code', codeSendingRateLimit());
 app.use('/api/v1/admin/auth/invitations', codeSendingRateLimit());
-app.use('/api/v1/admin/auth/login', authenticationRateLimit());
+app.use('/api/v1/admin/auth/login', authenticationRateLimit(), loginAccountRateLimit());
+app.use('/api/v1/admin/auth/2fa/verify', authenticationRateLimit());
+app.use('/api/v1/admin/2fa', sensitiveActionRateLimit(10));
 
 const paymentRoutes = require('./routes/payments');
 app.post('/api/v1/payments/webhook', express.raw({ type: 'application/json' }), paymentRoutes.stripeWebhookHandler);
@@ -306,6 +330,17 @@ app.get('/api/v1/openapi.json', (req, res) => res.json(openApiDocument));
 app.use('/api/v1/docs', allowSwaggerInlineAssets, swaggerUi.serve, swaggerUi.setup(openApiDocument));
 app.get('/api/v1/health', (req, res) => res.json({ status: 'ok', service: 'islamic-stories-api' }));
 
+// Sonde de disponibilité : vérifie la base sans exposer de détail interne.
+app.get('/api/v1/health/ready', async (req, res) => {
+  try {
+    await sequelize.authenticate();
+    res.set('Cache-Control', 'no-store');
+    res.json({ status: 'ready', service: 'islamic-stories-api' });
+  } catch {
+    res.status(503).json({ status: 'not_ready', service: 'islamic-stories-api' });
+  }
+});
+
 // Fraîcheur de la dernière sauvegarde (scripts/backup-all.cjs).
 // 200 = copie récente et réussie ; 503 = failed, stale, missing ou unreadable.
 // Route réservée aux administrateurs : elle expose l'état interne des copies.
@@ -324,6 +359,14 @@ app.get('/api/v1/health/backup', authenticate, allowRoles('ADMIN', 'SUPER_ADMIN'
 app.use('/api/v1', require('./routes/cspReports'));
 
 app.use('/api/v1', require('./routes/emailPreferences'));
+app.use('/api/v1', require('./routes/legal'));
+app.use('/api/v1', require('./routes/privacy'));
+app.use('/api/v1', require('./routes/siteSettings'));
+app.use('/api/v1', require('./routes/contact'));
+app.use('/api/v1', require('./routes/newsletter'));
+app.use('/api/v1', require('./routes/favorites'));
+app.use('/api/v1', require('./routes/adminExtras'));
+app.use('/api/v1', require('./routes/twoFactor'));
 app.use('/api/v1', require('./routes/roleAuthentication'));
 app.use('/api/v1', require('./routes/cart'));
 app.use('/api/v1', paymentRoutes.router);

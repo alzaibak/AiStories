@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import {
-  BookOpen, CalendarDays, Check, CheckCircle2, ChevronLeft, Download, ExternalLink, Flame, Gem, Gift, LayoutDashboard, Library as LibraryIcon,
+  BookOpen, CalendarDays, Check, CheckCircle2, ChevronLeft, Download, ExternalLink, Flame, Gem, Gift, Heart, LayoutDashboard, Library as LibraryIcon,
   Loader2, LogOut, Mail, Moon, Package, Palette, RotateCcw, ScrollText, Settings, Sparkles, Sun, Trophy, Truck, X
 } from 'lucide-react';
 import { useStoryAuth } from '@/contexts/StoryAuthContext';
@@ -17,6 +17,7 @@ import {
 import { useReturnPolicy } from '@/hooks/useReturnPolicy';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { PrivacySettingsCard } from '@/components/PrivacySettingsCard';
+import { FavoritesList } from '@/components/FavoritesList';
 import { SiteLayout } from './StoryPlatform';
 
 const MAX_RETURN_PHOTOS = 8;
@@ -170,7 +171,7 @@ type MyReturnRecord = {
   items: Array<{ id: number; titleSnapshot: string; quantity: number; refundAmount: string }>;
 };
 
-const TABS = ['overview', 'badges', 'certificates', 'library', 'orders', 'returns', 'subscription', 'settings'] as const;
+const TABS = ['overview', 'badges', 'certificates', 'library', 'favorites', 'orders', 'returns', 'subscription', 'settings'] as const;
 type Tab = typeof TABS[number];
 
 const TAB_LABELS: Record<Tab, string> = {
@@ -178,6 +179,7 @@ const TAB_LABELS: Record<Tab, string> = {
   badges: 'الشارات',
   certificates: 'الشهادات',
   library: 'المكتبة',
+  favorites: 'المفضلة',
   orders: 'الطلبات',
   returns: 'إرجاعاتي',
   subscription: 'الاشتراك',
@@ -189,6 +191,7 @@ const TAB_ICONS: Record<Tab, typeof LayoutDashboard> = {
   badges: Sparkles,
   certificates: ScrollText,
   library: LibraryIcon,
+  favorites: Heart,
   orders: Package,
   returns: RotateCcw,
   subscription: Gem,
@@ -1142,6 +1145,8 @@ export function ProfilePage() {
                   </div>
                 </section>
               )}
+
+              {tab === 'favorites' && <FavoritesList language={language} />}
 
               {tab === 'library' && (
                 <section className="space-y-6">

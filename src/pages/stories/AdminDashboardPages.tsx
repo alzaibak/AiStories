@@ -59,6 +59,22 @@ type DashboardData = {
   subscriptions: unknown[] | null;
   orders: AdminOrderSummary[] | null;
 };
+type DashboardStats = {
+  stories: number;
+  publishedStories: number;
+  books: number;
+  publishedBooks: number;
+  users: number;
+  readers: number;
+  orders: number;
+  paidOrders: number;
+  revenue: number;
+  donations: number;
+  donationTotal: number;
+  newMessages: number;
+  confirmedSubscribers: number;
+  securityEvents24h: number;
+};
 type AdminActionState = {
   language: SiteLanguage;
   setBusyId: Dispatch<SetStateAction<number | null>>;
@@ -145,10 +161,20 @@ export function AdminDashboardPage() {
   const [reloadKey, setReloadKey] = useState(0);
   const [data, setData] = useState<DashboardData | null>(null);
   const [returnStats, setReturnStats] = useState<AdminReturnsStats | null>(null);
+  const [stats, setStats] = useState<DashboardStats | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const isOwnerAdmin = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN';
   const isReviewer = user?.role === 'REVIEWER';
+
+  useEffect(() => {
+    if (!isOwnerAdmin) return;
+    let active = true;
+    Promise.resolve(api.get<DashboardStats>('/admin/dashboard/stats'))
+      .then((result) => { if (active && result && typeof result === 'object') setStats(result); })
+      .catch(() => { /* statistiques optionnelles */ });
+    return () => { active = false; };
+  }, [isOwnerAdmin, reloadKey]);
 
   useEffect(() => {
     let active = true;
@@ -245,6 +271,25 @@ export function AdminDashboardPage() {
         <p className="mt-3 text-xs leading-5 text-slate-500">{t(note, language)}</p>
       </article>)}
     </section>
+    {stats && <section aria-label={t('إحصائيات سريعة', language)} className="rounded-2xl border border-slate-200 bg-white p-5">
+      <h2 className="text-lg font-extrabold">{t('إحصائيات سريعة', language)}</h2>
+      <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+        {([
+          ['القصص المنشورة', stats.publishedStories],
+          ['الكتب المنشورة', stats.publishedBooks],
+          ['القراء', stats.readers],
+          ['الطلبات المدفوعة', stats.paidOrders],
+          ['إجمالي المبيعات', `${Number(stats.revenue || 0).toFixed(2)} EUR`],
+          ['التبرعات', `${Number(stats.donationTotal || 0).toFixed(2)} EUR`],
+          ['رسائل جديدة', stats.newMessages],
+          ['مشتركو النشرة', stats.confirmedSubscribers],
+          ['أحداث أمنية (24 ساعة)', stats.securityEvents24h]
+        ] as const).map(([label, value]) => <div key={label} className="rounded-xl bg-slate-50 p-4">
+          <dt className="text-xs font-semibold text-slate-500">{t(label, language)}</dt>
+          <dd className="mt-1 text-xl font-black text-slate-950">{value}</dd>
+        </div>)}
+      </dl>
+    </section>}
     {returnStats && <section aria-label={t('المرتجعات والاستردادات', language)} className="rounded-2xl border border-slate-200 bg-white p-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>

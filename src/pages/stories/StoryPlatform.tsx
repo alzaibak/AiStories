@@ -9,6 +9,10 @@ import { useSiteTheme } from '@/contexts/SiteThemeContext';
 import { BrandMark } from '@/components/ui/BrandMark';
 import { NotificationBell } from '@/components/NotificationBell';
 import { OfflineBanner } from '@/components/OfflineBanner';
+import { CookieConsentBanner } from '@/components/CookieConsentBanner';
+import { NewsletterSignup } from '@/components/NewsletterSignup';
+import { useSiteSettings } from '@/lib/siteSettings';
+import { LEGAL_DOCUMENTS } from '@/lib/legalDocuments';
 import { buttonClasses } from '@/components/ui/Button';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { MysteryBoxBar, MysteryBoxCard, formatMoney as formatBoxPrice } from '@/components/mystery-box/MysteryBoxCard';
@@ -336,6 +340,8 @@ function Header() {
   const [cartCount, setCartCount] = useState(0);
   const [openMenu, setOpenMenu] = useState<'theme' | 'language' | 'profile' | null>(null);
   const language = useSiteLanguage();
+  const siteSettings = useSiteSettings();
+  const brandName = siteSettings.siteName?.[language] || t('حكايات إسلامية', language);
   const location = useLocation();
   const navigate = useLocalizedNavigate();
   const headerRef = useRef<HTMLElement>(null);
@@ -446,9 +452,9 @@ function Header() {
   return (
     <header ref={headerRef} className="site-header sticky top-0 z-40">
       <Container className="flex h-[var(--header-height)] items-center gap-2">
-        <Link to="/" className="me-2 flex shrink-0 items-center gap-2.5" aria-label={`${t('حكايات إسلامية', language)} — ${t('الصفحة الرئيسية', language)}`}>
+        <Link to="/" className="me-2 flex shrink-0 items-center gap-2.5" aria-label={`${brandName} — ${t('الصفحة الرئيسية', language)}`}>
           <BrandMark size={40} />
-          <span className="brand-name font-display text-[1.0625rem] font-semibold tracking-tight">{t('حكايات إسلامية', language)}</span>
+          <span className="brand-name font-display text-[1.0625rem] font-semibold tracking-tight">{brandName}</span>
         </Link>
 
         <nav className="ms-2 hidden items-center gap-0.5 xl:flex" aria-label={t('القائمة', language)}>
@@ -711,6 +717,8 @@ function Header() {
 
 function Footer() {
   const language = useSiteLanguage();
+  const siteSettings = useSiteSettings();
+  const brandName = siteSettings.siteName?.[language] || t('حكايات إسلامية', language);
   const { theme, setTheme } = useSiteTheme();
   const year = new Date().getFullYear();
   const { box: footerMysteryBox } = useMysteryBox(language);
@@ -721,11 +729,14 @@ function Footer() {
     <footer className="mt-[var(--space-section)] border-t border-line bg-surface-soft/50">
       <Container className="grid gap-10 py-14 sm:grid-cols-2 lg:grid-cols-[1.6fr_1fr_1fr_1fr]">
         <div className="max-w-sm">
-          <Link to="/" className="flex w-fit items-center gap-2.5" aria-label={t('الصفحة الرئيسية', language)}>
+          <Link to="/" className="flex w-fit items-center gap-2.5" aria-label={brandName}>
             <BrandMark size={38} />
-            <span className="text-base font-semibold text-ink">{t('حكايات إسلامية', language)}</span>
+            <span className="text-base font-semibold text-ink">{brandName}</span>
           </Link>
           <p className="mt-4 text-sm leading-7 text-ink-muted">{t('قصص موثوقة، تُروى بمحبة للأجيال القادمة.', language)}</p>
+          <div className="mt-5 max-w-sm">
+            <NewsletterSignup language={language} compact />
+          </div>
           <div className="mt-5 flex flex-wrap gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-[0.6875rem] font-semibold text-ink-muted">
               <ShieldCheck size={13} className="text-brand-ink" aria-hidden="true" /> {t('مراجعة وتوثيق', language)}
@@ -743,6 +754,7 @@ function Footer() {
             <Link to="/books" className={linkClass}>{t('الكتب', language)}</Link>
             <Link to="/events" className={linkClass}>{t('الفعاليات', language)}</Link>
             <Link to="/story-request" className={linkClass}>{t('اقتراح قصة', language)}</Link>
+            <Link to="/contact" className={linkClass}>{t('اتصل بنا', language)}</Link>
             {footerMysteryBox && <Link to="/mystery-box" className={linkClass}>{t('الصندوق الغامض', language)}</Link>}
           </div>
         </nav>
@@ -772,6 +784,13 @@ function Footer() {
         <Container className="flex flex-col gap-4 py-5 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-xs text-ink-faint">© {year} {t('حكايات إسلامية', language)} · {t('جميع الحقوق محفوظة', language)}</p>
           <div className="flex flex-wrap items-center gap-3">
+            <nav aria-label={t('المعلومات القانونية', language)} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              {LEGAL_DOCUMENTS.map((document) => (
+                <Link key={document.code} to={document.path} className="text-xs text-ink-muted transition hover:text-brand-ink">
+                  {document.label[language]}
+                </Link>
+              ))}
+            </nav>
             <nav aria-label={t('اللغة', language)} className="flex items-center gap-1 rounded-full border border-line bg-surface p-1">
               {planLanguages.map((item) => (
                 <RouterLink
@@ -833,6 +852,7 @@ export function SiteShell({ children }: { children: ReactNode }) {
       {layoutMysteryBox && path === '/cart' && <CartMysteryBoxSuggestion box={layoutMysteryBox} language={language} />}
       <div id="main-content">{children}</div>
       <Footer />
+      <CookieConsentBanner />
     </div>
   );
 }
@@ -1386,8 +1406,8 @@ export type SubscriptionPlan = {
 export function AdminLoginPage() {
   const navigate = useLocalizedNavigate();
   const language = useSiteLanguage();
-  const { user, isLoading, adminLogin, verifyAdminCode } = useStoryAuth();
-  const [stage, setStage] = useState<'credentials' | 'code'>('credentials');
+  const { user, isLoading, adminLogin, verifyAdminCode, verifyAdminTwoFactor } = useStoryAuth();
+  const [stage, setStage] = useState<'credentials' | 'code' | 'twoFactor'>('credentials');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
@@ -1406,8 +1426,16 @@ export function AdminLoginPage() {
       if (stage === 'credentials') {
         setMessage(await adminLogin(email, password));
         setStage('code');
+      } else if (stage === 'code') {
+        const result = await verifyAdminCode(email, code);
+        if (result?.requiresTwoFactor) {
+          setCode('');
+          setStage('twoFactor');
+        } else {
+          navigate('/admin', { replace: true });
+        }
       } else {
-        await verifyAdminCode(email, code);
+        await verifyAdminTwoFactor(code);
         navigate('/admin', { replace: true });
       }
     } catch (caught) {
@@ -1422,14 +1450,15 @@ export function AdminLoginPage() {
       <a href={import.meta.env.VITE_CLIENT_URL || '/'} className="text-sm font-semibold text-brand-ink">{t('Voir le site public', language)}</a>
       <span className="mt-8 grid h-12 w-12 place-items-center rounded-2xl bg-brand-soft text-brand-ink"><ShieldCheck size={23} /></span>
       <h1 className="mt-5 text-2xl font-semibold text-brand-ink">{t('Connexion administrateur', language)}</h1>
-      <p className="mt-2 leading-7 text-ink-muted">{t('La connexion nécessite votre mot de passe puis le code envoyé à votre adresse administrateur.', language)}</p>
+      <p className="mt-2 leading-7 text-ink-muted">{stage === 'twoFactor' ? t('أدخل رمز التطبيق المكوّن من 6 أرقام.', language) : t('La connexion nécessite votre mot de passe puis le code envoyé à votre adresse administrateur.', language)}</p>
       {message && <p className="mt-5 rounded-xl bg-brand-soft p-3 text-sm text-brand-ink" role="status">{message}</p>}
       {error && <div className="mt-5"><ErrorState message={error} /></div>}
       <form onSubmit={submit} className="mt-7 space-y-4">
-        <label className="block space-y-2 text-sm font-semibold text-ink">{t('Adresse e-mail', language)}<input type="email" required readOnly={stage === 'code'} value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="username" dir="ltr" className="w-full rounded-xl border border-line px-4 py-3 text-left outline-none focus:border-line read-only:bg-surface-soft" /></label>
+        <label className="block space-y-2 text-sm font-semibold text-ink">{t('Adresse e-mail', language)}<input type="email" required readOnly={stage !== 'credentials'} value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="username" dir="ltr" className="w-full rounded-xl border border-line px-4 py-3 text-left outline-none focus:border-line read-only:bg-surface-soft" /></label>
         {stage === 'credentials' && <label className="block space-y-2 text-sm font-semibold text-ink">{t('Mot de passe', language)}<input type="password" required value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" className="w-full rounded-xl border border-line px-4 py-3 outline-none focus:border-line" /></label>}
         {stage === 'code' && <label className="block space-y-2 text-sm font-semibold text-ink">{t('Code de vérification', language)}<input required inputMode="numeric" pattern="[0-9]{8}" maxLength={8} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))} dir="ltr" className="w-full rounded-xl border border-line px-4 py-3 text-center tracking-[0.5em] outline-none focus:border-line" /></label>}
-        <button disabled={busy} className="w-full rounded-full bg-brand px-5 py-3 font-semibold text-brand-on disabled:opacity-50">{busy ? t('Vérification…', language) : stage === 'credentials' ? t('Envoyer le code de connexion', language) : t('Ouvrir le tableau de bord', language)}</button>
+        {stage === 'twoFactor' && <label className="block space-y-2 text-sm font-semibold text-ink">{t('رمز التطبيق (2FA)', language)}<input required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))} dir="ltr" className="w-full rounded-xl border border-line px-4 py-3 text-center tracking-[0.5em] outline-none focus:border-line" /></label>}
+        <button disabled={busy} className="w-full rounded-full bg-brand px-5 py-3 font-semibold text-brand-on disabled:opacity-50">{busy ? t('Vérification…', language) : stage === 'credentials' ? t('Envoyer le code de connexion', language) : stage === 'twoFactor' ? t('تحقق', language) : t('Ouvrir le tableau de bord', language)}</button>
       </form>
     </div>
   </main>;
