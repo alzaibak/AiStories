@@ -352,12 +352,62 @@ function pickLanguage(language) {
   return ['ar', 'en', 'fr'].includes(language) ? language : 'ar';
 }
 
+const LEGAL_PLACEHOLDERS = [
+  ['[NOM DE LA SOCIÉTÉ]', 'publisherName'],
+  ['[FORME JURIDIQUE]', 'legalForm'],
+  ['[CAPITAL]', 'capital'],
+  ['[ADRESSE]', 'address'],
+  ['[SIRET / RCS]', 'siret'],
+  ['[TÉLÉPHONE]', 'phone'],
+  ['[NOM DU RESPONSABLE DE PUBLICATION]', 'publicationManager'],
+  ['[HÉBERGEUR]', 'hostName'],
+  ['[ADRESSE HÉBERGEUR]', 'hostAddress'],
+  ['[TÉLÉPHONE HÉBERGEUR]', 'hostPhone']
+];
+const MEDIATOR_PLACEHOLDERS = [
+  '[À COMPLÉTER : coordonnées du médiateur de la consommation, le cas échéant]',
+  '[À COMPLÉTER : médiateur de la consommation]'
+];
+
+/**
+ * Remplace les champs entre crochets des textes légaux par les informations
+ * saisies dans les réglages du site. Un champ vide laisse le marqueur en place
+ * pour que l'éditeur sache ce qu'il reste à compléter.
+ */
+function applyLegalPlaceholders(text, settings) {
+  if (typeof text !== 'string' || !settings || typeof settings !== 'object') return text;
+  const legal = settings.legal && typeof settings.legal === 'object' ? settings.legal : {};
+  const contactEmail = typeof settings.contactEmail === 'string' ? settings.contactEmail.trim() : '';
+  let result = text;
+  for (const [placeholder, key] of LEGAL_PLACEHOLDERS) {
+    const value = typeof legal[key] === 'string' ? legal[key].trim() : '';
+    if (value) result = result.split(placeholder).join(value);
+  }
+  if (contactEmail) result = result.split('[EMAIL]').join(contactEmail);
+  const mediator = typeof legal.mediator === 'string' ? legal.mediator.trim() : '';
+  if (mediator) {
+    for (const placeholder of MEDIATOR_PLACEHOLDERS) result = result.split(placeholder).join(mediator);
+  }
+  return result;
+}
+
+function applyLegalPlaceholdersToDocument(document, settings) {
+  if (!settings) return document;
+  return {
+    ...document,
+    title: applyLegalPlaceholders(document.title, settings),
+    body: applyLegalPlaceholders(document.body, settings)
+  };
+}
+
 /**
  * Retourne le texte affiché pour un document légal : la version enregistrée
  * par l'administration quand elle existe et n'est pas vide, sinon le modèle
  * par défaut dans la langue demandée (repli arabe puis français puis anglais).
+ * Si `settings` est fourni, les champs entre crochets sont remplacés par les
+ * informations légales des réglages du site.
  */
-function resolveLegalDocument(code, { language = 'ar', stored = null } = {}) {
+function resolveLegalDocument(code, { language = 'ar', stored = null, settings = null } = {}) {
   const document = findLegalDocument(code);
   if (!document) return null;
   const requested = pickLanguage(language);
@@ -367,13 +417,19 @@ function resolveLegalDocument(code, { language = 'ar', stored = null } = {}) {
     const value = storedTranslations[candidate];
     if (value && typeof value.title === 'string' && value.title.trim()
       && typeof value.body === 'string' && value.body.trim()) {
-      return { code: document.code, path: document.path, language: requested, title: value.title, body: value.body };
+      return applyLegalPlaceholdersToDocument(
+        { code: document.code, path: document.path, language: requested, title: value.title, body: value.body },
+        settings
+      );
     }
   }
   for (const candidate of fallbackOrder) {
     const value = document.translations[candidate];
     if (value && value.title && value.body) {
-      return { code: document.code, path: document.path, language: requested, title: value.title, body: value.body };
+      return applyLegalPlaceholdersToDocument(
+        { code: document.code, path: document.path, language: requested, title: value.title, body: value.body },
+        settings
+      );
     }
   }
   return null;
@@ -397,5 +453,6 @@ module.exports = {
   LEGAL_CODES: LEGAL_DOCUMENTS.map((document) => document.code),
   findLegalDocument,
   resolveLegalDocument,
+  applyLegalPlaceholders,
   legalDocumentDefaults
 };

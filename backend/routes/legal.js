@@ -7,7 +7,7 @@ const {
   resolveLegalDocument,
   legalDocumentDefaults
 } = require('../utils/legalDocuments');
-const { getLegalDocumentOverride } = require('../utils/localSettings');
+const { getLegalDocumentOverride, readSiteSettings } = require('../utils/localSettings');
 
 /*
  * Pages légales (mentions légales, CGV, confidentialité, cookies).
@@ -31,7 +31,8 @@ router.get('/legal/:code', async (req, res, next) => {
     }
     const resolved = resolveLegalDocument(document.code, {
       language: String(req.query.lang || 'ar'),
-      stored: storedTranslations
+      stored: storedTranslations,
+      settings: readSiteSettings()
     });
     res.set('Cache-Control', 'public, max-age=300');
     res.json({

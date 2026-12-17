@@ -189,8 +189,20 @@ export default function AdminLayout() {
       })
       .catch(() => { /* page de connexion ou réseau : le serveur redemande le code si besoin */ });
     const onRequired = () => setTwoFactor((current) => ({ enabled: true, verified: false, verifiedUntil: null, remainingSeconds: 0, ...(current || {}) }));
+    const onStatus = (event: Event) => {
+      const detail = (event as CustomEvent<TwoFactorStatus>).detail;
+      if (detail && typeof detail.enabled === 'boolean') {
+        setTwoFactor(detail);
+        setClock(Date.now());
+      }
+    };
     window.addEventListener('admin-2fa-required', onRequired);
-    return () => { active = false; window.removeEventListener('admin-2fa-required', onRequired); };
+    window.addEventListener('admin-2fa-status', onStatus);
+    return () => {
+      active = false;
+      window.removeEventListener('admin-2fa-required', onRequired);
+      window.removeEventListener('admin-2fa-status', onStatus);
+    };
   }, [user?.id, user?.role]);
 
   useEffect(() => {

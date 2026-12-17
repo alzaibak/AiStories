@@ -102,6 +102,7 @@ export function AdminTwoFactorPage() {
       setSetup(null);
       setCode('');
       setClock(Date.now());
+      window.dispatchEvent(new CustomEvent('admin-2fa-status', { detail: result }));
       setNotice(t('تم تفعيل رمز التحقق. أصبح الدخول محميًا لمدة ساعة.'));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t('تعذر تفعيل رمز التحقق.'));
@@ -117,10 +118,12 @@ export function AdminTwoFactorPage() {
     setNotice(null);
     try {
       await Promise.resolve(api.post('/admin/2fa/disable', { password, code }));
-      setStatus({ enabled: false, verified: true, verifiedUntil: null, remainingSeconds: null });
+      const disabledStatus: TwoFactorStatus = { enabled: false, verified: true, verifiedUntil: null, remainingSeconds: null };
+      setStatus(disabledStatus);
       setPassword('');
       setCode('');
       setShowDisable(false);
+      window.dispatchEvent(new CustomEvent('admin-2fa-status', { detail: disabledStatus }));
       setNotice(t('تم تعطيل رمز التحقق.'));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t('تعذر تعطيل رمز التحقق.'));
