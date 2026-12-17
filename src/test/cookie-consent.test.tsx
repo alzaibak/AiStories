@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   CookieConsentBanner,
   COOKIE_CONSENT_STORAGE_KEY,
-  hasNonEssentialConsent
+  hasNonEssentialConsent,
+  openCookieConsentSettings
 } from '@/components/CookieConsentBanner';
 import { LEGAL_DOCUMENTS } from '@/lib/legalDocuments';
 
@@ -84,6 +85,23 @@ describe('bandeau de consentement aux cookies', () => {
     window.localStorage.setItem(COOKIE_CONSENT_STORAGE_KEY, JSON.stringify({ necessary: true, analytics: false, marketing: false, savedAt: '2026-12-17T00:00:00.000Z' }));
     render('ar');
     expect(container.textContent).toBe('');
+  });
+
+  it('rouvre le bandeau pour modifier un choix déjà enregistré', () => {
+    window.localStorage.setItem(COOKIE_CONSENT_STORAGE_KEY, JSON.stringify({ necessary: true, analytics: true, marketing: false, savedAt: '2026-12-17T00:00:00.000Z' }));
+    render('fr');
+    expect(container.textContent).toBe('');
+    act(() => { openCookieConsentSettings(); });
+    expect(container.textContent).toContain('Enregistrer mes choix');
+    const checkboxes = container.querySelectorAll('input[type="checkbox"]');
+    expect((checkboxes[1] as HTMLInputElement).checked).toBe(true);
+    expect((checkboxes[2] as HTMLInputElement).checked).toBe(false);
+    act(() => { (checkboxes[1] as HTMLInputElement).click(); });
+    const save = Array.from(container.querySelectorAll('button')).find((button) => button.textContent === 'Enregistrer mes choix');
+    click(save as HTMLButtonElement);
+    expect(hasNonEssentialConsent('analytics')).toBe(false);
+    expect(hasNonEssentialConsent('marketing')).toBe(false);
+    expect(container.textContent).not.toContain('Enregistrer mes choix');
   });
 
   it('les quatre pages légales ont un chemin et un libellé dans les trois langues', () => {

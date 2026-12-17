@@ -12,6 +12,7 @@ export function isSiteLanguage(value: unknown): value is SiteLanguage {
 
 const english: Record<string, string> = {
   'المعلومات القانونية': 'Legal information',
+  'إعدادات ملفات تعريف الارتباط': 'Cookie settings',
   'تعذر تحميل الصفحة.': 'Could not load the page.',
   'يجب الموافقة على الشروط العامة للبيع قبل المتابعة.': 'You must accept the terms of sale before continuing.',
   'أوافق على الشروط العامة للبيع (CGV) وأقرّ بأنني اطلعت على سياسة الإرجاع.': 'I accept the terms of sale (CGV) and confirm that I have read the returns policy.',
@@ -915,6 +916,7 @@ const english: Record<string, string> = {
 
 const french: Record<string, string> = {
   'المعلومات القانونية': 'Informations légales',
+  'إعدادات ملفات تعريف الارتباط': 'Paramètres des cookies',
   'تعذر تحميل الصفحة.': 'Impossible de charger la page.',
   'يجب الموافقة على الشروط العامة للبيع قبل المتابعة.': 'Vous devez accepter les conditions générales de vente avant de continuer.',
   'أوافق على الشروط العامة للبيع (CGV) وأقرّ بأنني اطلعت على سياسة الإرجاع.': 'J’accepte les conditions générales de vente (CGV) et confirme avoir lu la politique de retour.',

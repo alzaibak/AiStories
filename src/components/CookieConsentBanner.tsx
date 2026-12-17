@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { SiteLanguage } from '@/lib/localization';
 import { useSiteLanguage } from '@/hooks/useLanguage';
 
 export const COOKIE_CONSENT_STORAGE_KEY = 'stories_cookie_consent_v1';
 export const COOKIE_CONSENT_EVENT = 'cookie-consent-changed';
+export const COOKIE_CONSENT_OPEN_EVENT = 'cookie-consent-open';
 
 export type CookieConsentChoice = {
   necessary: true;
@@ -89,6 +90,12 @@ export function hasNonEssentialConsent(category: 'analytics' | 'marketing'): boo
   return Boolean(choice && choice[category] === true);
 }
 
+/** Rouvre le bandeau pour modifier un choix déjà enregistré. */
+export function openCookieConsentSettings(): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new Event(COOKIE_CONSENT_OPEN_EVENT));
+}
+
 function saveCookieConsent(analytics: boolean, marketing: boolean): CookieConsentChoice {
   const choice: CookieConsentChoice = {
     necessary: true,
@@ -111,6 +118,17 @@ export function CookieConsentBanner() {
   const [choice, setChoice] = useState<CookieConsentChoice | null>(() => readCookieConsent());
   const [customizing, setCustomizing] = useState(false);
   const [draft, setDraft] = useState({ analytics: false, marketing: false });
+
+  useEffect(() => {
+    const handleOpen = () => {
+      const saved = readCookieConsent();
+      setDraft({ analytics: saved?.analytics === true, marketing: saved?.marketing === true });
+      setCustomizing(true);
+      setChoice(null);
+    };
+    window.addEventListener(COOKIE_CONSENT_OPEN_EVENT, handleOpen);
+    return () => window.removeEventListener(COOKIE_CONSENT_OPEN_EVENT, handleOpen);
+  }, []);
 
   if (choice) return null;
 

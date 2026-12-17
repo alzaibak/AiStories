@@ -9,7 +9,7 @@ import { useSiteTheme } from '@/contexts/SiteThemeContext';
 import { BrandMark } from '@/components/ui/BrandMark';
 import { NotificationBell } from '@/components/NotificationBell';
 import { OfflineBanner } from '@/components/OfflineBanner';
-import { CookieConsentBanner } from '@/components/CookieConsentBanner';
+import { CookieConsentBanner, openCookieConsentSettings } from '@/components/CookieConsentBanner';
 import { NewsletterSignup } from '@/components/NewsletterSignup';
 import { useSiteSettings } from '@/lib/siteSettings';
 import { LEGAL_DOCUMENTS } from '@/lib/legalDocuments';
@@ -790,6 +790,13 @@ function Footer() {
                   {document.label[language]}
                 </Link>
               ))}
+              <button
+                type="button"
+                onClick={openCookieConsentSettings}
+                className="text-xs text-ink-muted transition hover:text-brand-ink"
+              >
+                {t('إعدادات ملفات تعريف الارتباط', language)}
+              </button>
             </nav>
             <nav aria-label={t('اللغة', language)} className="flex items-center gap-1 rounded-full border border-line bg-surface p-1">
               {planLanguages.map((item) => (
