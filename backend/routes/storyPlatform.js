@@ -2287,16 +2287,17 @@ router.get('/policy/:code', async (req, res, next) => {
   try {
     const code = String(req.params.code || '').trim();
     const language = requestedLanguage(req.query.lang);
-    // Pages légales : le fichier local prime (aucune écriture en base).
-    const { findLegalDocument } = require('../utils/legalDocuments');
+    // Pages légales : lues uniquement dans le fichier local, jamais en base.
+    const { findLegalDocument, resolveLegalDocument } = require('../utils/legalDocuments');
     if (findLegalDocument(code)) {
-      const { getLegalDocumentOverride } = require('../utils/localSettings');
-      const override = getLegalDocumentOverride(code);
-      if (override) {
-        return res.json({
-          code,
-          ...(override[language] || override.ar || { title: '', body: '' })
-        });
+      const { getLegalDocumentOverride, readSiteSettings } = require('../utils/localSettings');
+      const resolved = resolveLegalDocument(code, {
+        language,
+        stored: getLegalDocumentOverride(code),
+        settings: readSiteSettings()
+      });
+      if (resolved) {
+        return res.json({ code, title: resolved.title, body: resolved.body, html: resolved.html === true });
       }
     }
     const page = await PolicyPage.findOne({ where: { code } });

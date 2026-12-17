@@ -10,7 +10,9 @@ const {
 
 /*
  * Nom de la boutique et informations légales : stockés dans un fichier JSON
- * local (`backend/data/site-settings.json`), jamais en base de données.
+ * local (`backend/data/shop-settings.json`, ou l'ancien `site-settings.json`),
+ * jamais en base de données. Les routes d'écriture restent disponibles pour
+ * compatibilité ; l'administration ne propose plus de formulaire.
  */
 router.get('/site-settings', (req, res) => {
   const settings = readSiteSettings();

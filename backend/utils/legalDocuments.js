@@ -1,6 +1,7 @@
 /*
- * Textes légaux de départ (France / UE), modifiables depuis l'administration
- * via la table `policy_pages` (mêmes codes que les pages de politique).
+ * Textes légaux de départ (France / UE). Les textes personnalisés sont lus dans
+ * le fichier local `backend/data/legal-pages.json` (ou l'ancien fichier local
+ * `site-settings.json`), jamais en base de données.
  *
  * Les textes contiennent des champs entre crochets à compléter par l'éditeur
  * (société, SIRET, adresse, hébergeur, médiateur…). Ils ne remplacent pas une
@@ -415,21 +416,30 @@ function resolveLegalDocument(code, { language = 'ar', stored = null, settings =
   const storedTranslations = stored && typeof stored === 'object' ? stored : {};
   for (const candidate of fallbackOrder) {
     const value = storedTranslations[candidate];
-    if (value && typeof value.title === 'string' && value.title.trim()
-      && typeof value.body === 'string' && value.body.trim()) {
-      return applyLegalPlaceholdersToDocument(
-        { code: document.code, path: document.path, language: requested, title: value.title, body: value.body },
+    if (!value || typeof value.title !== 'string' || !value.title.trim()) continue;
+    const isHtml = value.html === true || typeof value.contentHtml === 'string';
+    const body = typeof value.body === 'string'
+      ? value.body
+      : (typeof value.contentHtml === 'string' ? value.contentHtml : '');
+    if (!body.trim()) continue;
+    return {
+      ...applyLegalPlaceholdersToDocument(
+        { code: document.code, path: document.path, language: requested, title: value.title, body },
         settings
-      );
-    }
+      ),
+      html: isHtml
+    };
   }
   for (const candidate of fallbackOrder) {
     const value = document.translations[candidate];
     if (value && value.title && value.body) {
-      return applyLegalPlaceholdersToDocument(
-        { code: document.code, path: document.path, language: requested, title: value.title, body: value.body },
-        settings
-      );
+      return {
+        ...applyLegalPlaceholdersToDocument(
+          { code: document.code, path: document.path, language: requested, title: value.title, body: value.body },
+          settings
+        ),
+        html: false
+      };
     }
   }
   return null;

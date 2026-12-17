@@ -24,7 +24,6 @@ import {
   RotateCcw,
   ScrollText,
   Search,
-  Settings,
   ShieldCheck,
   ShoppingBag,
   Tag,
@@ -98,7 +97,6 @@ const navigation: Array<{
     links: [
       { label: 'المستخدمون والأدوار', to: 'system/users', icon: Users },
       { label: 'رسائل الاتصال', to: 'system/contact-messages', icon: MessageSquare },
-      { label: 'إعدادات الموقع', to: 'system/site', icon: Settings },
       { label: 'التذكيرات والقوالب', to: 'system/emails', icon: Mail },
       { label: 'سجل الأمان', to: 'system/security', icon: ShieldCheck },
       { label: 'سياسة التصوير والمراجعة', to: 'system/policy', icon: ScrollText }
@@ -134,7 +132,6 @@ const knownRoutes: Array<{ path: string; label: string }> = [
   { path: '/admin/system/security', label: 'سجل الأمان' },
   { path: '/admin/system/policy', label: 'سياسة التصوير والمراجعة' },
   { path: '/admin/system/2fa', label: 'التحقق بخطوتين' },
-  { path: '/admin/system/site', label: 'إعدادات الموقع' },
   { path: '/admin/system/contact-messages', label: 'رسائل الاتصال' }
 ];
 
