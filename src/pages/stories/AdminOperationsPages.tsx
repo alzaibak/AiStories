@@ -796,7 +796,17 @@ export function AdminPromoCodesPage() {
 }
 
 type EmailTemplate = { id: number; code: string; isActive: boolean; translations: Partial<Record<Language, { subject?: string; body?: string }>> };
-type EmailDelivery = { id: number; recipient: string; templateCode: string | null; status: string; error: string | null; createdAt: string };
+type EmailDelivery = { id: number; recipient: string; templateCode: string | null; status: string; errorCode: string | null; createdAt: string };
+function deliveryErrorText(code: string | null, language: Language) {
+  if (!code) return '—';
+  const normalized = code.toUpperCase();
+  if (['ESOCKET', 'ECONNREFUSED', 'ETIMEDOUT', 'ECONNECTION'].includes(normalized)) {
+    return `${t('تعذر الاتصال بخادم البريد', language)} (${code})`;
+  }
+  if (normalized === 'EAUTH') return `${t('رفض خادم البريد المصادقة', language)} (${code})`;
+  if (normalized === 'EENVELOPE') return `${t('رفض خادم البريد المستلم', language)} (${code})`;
+  return code;
+}
 export function AdminEmailTemplatesPage() {
   const language = useAdminLanguage();
   const { user } = useStoryAuth();
@@ -893,8 +903,9 @@ export function AdminEmailTemplatesPage() {
     setBusy(true);
     setError(null);
     try {
-      const result = await api.post<{ processed: number; sent: number }>('/admin/system/reminders/process', {});
-      setNotice(`${t('تم فحص التذكيرات', language)}: ${result.processed} · ${t('تم الإرسال', language)}: ${result.sent}`);
+      const result = await api.post<{ processed: number; sent: number; failed: number }>('/admin/system/reminders/process', {});
+      setNotice(`${t('تم فحص التذكيرات', language)}: ${result.processed} · ${t('تم الإرسال', language)}: ${result.sent} · ${t('فشل', language)}: ${Number(result.failed || 0)}`);
+      await load();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t('تعذر معالجة التذكيرات.', language));
     } finally {
@@ -926,7 +937,7 @@ export function AdminEmailTemplatesPage() {
           <td className="p-2" dir="ltr">{delivery.templateCode || '—'}</td>
           <td className="p-2"><span className={`rounded-full px-2 py-1 text-xs font-bold ${delivery.status === 'sent' ? 'bg-emerald-50 text-emerald-900' : 'bg-red-50 text-red-800'}`}>{delivery.status === 'sent' ? t('أُرسلت', language) : t('فشلت', language)}</span></td>
           <td className="p-2" dir="ltr">{new Date(delivery.createdAt).toLocaleString(language)}</td>
-          <td className="max-w-[240px] truncate p-2 text-xs text-slate-500" title={delivery.error || ''}>{delivery.error || '—'}</td>
+          <td className="max-w-[240px] truncate p-2 text-xs text-slate-500" title={delivery.errorCode || ''}>{deliveryErrorText(delivery.errorCode, language)}</td>
         </tr>)}</tbody>
       </table>}
     </section>
