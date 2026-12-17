@@ -288,6 +288,9 @@ async function boot() {
       shippingAddress: { street: '1 rue du Secret', city: 'Paris', postalCode: '75001', country: 'FR' },
       stripeCheckoutSessionId: unique('cs'),
       stripePaymentIntentId: unique('pi'),
+      paypalOrderId: unique('pp_order_store'),
+      paypalCaptureId: unique('pp_capture_store'),
+      paypalRefundId: unique('pp_refund_store'),
       lastStripeSyncAt: new Date()
     });
     const orderItem = await models.StoreOrderItem.create({
@@ -310,6 +313,7 @@ async function boot() {
       message: 'Un message personnel',
       isAnonymous: false,
       stripeCheckoutSessionId: unique('cs_don'),
+      stripeInvoiceId: unique('in_don'),
       stripePaymentIntentId: unique('pi_don'),
       paypalOrderId: unique('pp_order'),
       paypalCaptureId: unique('pp_capture')
@@ -320,6 +324,7 @@ async function boot() {
       amount: '10.00',
       currency: 'EUR',
       status: 'active',
+      stripeCheckoutSessionId: unique('cs_recurring'),
       stripeSubscriptionId: withStripe ? unique('sub_recurring') : null,
       stripeCustomerId: reader.stripeCustomerId
     });
@@ -411,6 +416,8 @@ async function boot() {
       boxId: box.id,
       userId: reader.id,
       status: 'paid',
+      stripeCheckoutSessionId: unique('cs_box'),
+      stripePaymentIntentId: unique('pi_box'),
       amountItems: '25.00',
       amountShipping: '0.00',
       amountTotal: '25.00',
@@ -576,7 +583,8 @@ test('GET /me/export-data renvoie les données réelles du compte sans secret ni
   assert.equal(payload.orders[0].id, data.order.id);
   assert.equal(payload.orders[0].customerEmail, reader.email);
   for (const field of ['idempotencyKey', 'stripeCheckoutSessionId', 'stripePaymentIntentId',
-    'lastStripeSyncAt', 'taxMinor', 'stripeCustomerId', 'paypalOrderId']) {
+    'lastStripeSyncAt', 'taxMinor', 'stripeCustomerId', 'stripeInvoiceId',
+    'paypalOrderId', 'paypalCaptureId', 'paypalRefundId']) {
     assert.equal(payload.orders[0][field], undefined, `champ ${field} retiré de l’export`);
   }
   assert.equal(payload.orders[0].items.length, 1);
@@ -587,26 +595,55 @@ test('GET /me/export-data renvoie les données réelles du compte sans secret ni
   for (const field of ['stripeCheckoutSessionId', 'stripeInvoiceId', 'stripePaymentIntentId', 'paypalOrderId', 'paypalCaptureId']) {
     assert.equal(payload.donations[0][field], undefined, `champ ${field} retiré du don`);
   }
-  assert.equal(payload.recurringDonations.some((row) => row.stripeSubscriptionId !== undefined), false);
-  assert.equal(payload.subscriptions.some((row) => row.stripeSubscriptionId !== undefined || row.stripeCustomerId !== undefined), false);
+  assert.equal(payload.recurringDonations.length, 2);
+  for (const row of payload.recurringDonations) {
+    for (const field of ['stripeSubscriptionId', 'stripeCustomerId', 'stripeCheckoutSessionId']) {
+      assert.equal(row[field], undefined, `champ ${field} retiré du don récurrent`);
+    }
+  }
   assert.equal(payload.subscriptions.length, 2);
+  for (const row of payload.subscriptions) {
+    for (const field of ['stripeSubscriptionId', 'stripeCustomerId', 'stripeCheckoutSessionId', 'stripeInvoiceId', 'stripePriceId']) {
+      assert.equal(row[field], undefined, `champ ${field} retiré de l’abonnement`);
+    }
+  }
 
   assert.equal(payload.reviews.length, 1);
   assert.equal(payload.reviews[0].id, data.review.id);
   assert.equal(payload.reviews[0].moderationNote, undefined);
   assert.equal(payload.returns.length, 1);
   assert.equal(payload.returns[0].id, data.returnRequest.id);
-  assert.equal(payload.returns[0].internalNotes, undefined);
-  assert.equal(payload.returns[0].createdByAdminId, undefined);
+  for (const field of ['internalNotes', 'createdByAdminId', 'stripeRefundId', 'paypalRefundId', 'stripePaymentIntentId']) {
+    assert.equal(payload.returns[0][field], undefined, `champ ${field} retiré du retour`);
+  }
 
   assert.equal(payload.entitlements.length, 2);
   assert.equal(payload.readingProgress.length, 1);
   assert.equal(payload.readingProgress[0].id, data.readingProgress.id);
   assert.equal(payload.mysteryBoxPurchases.length, 1);
   assert.equal(payload.mysteryBoxPurchases[0].id, data.boxPurchase.id);
+  for (const field of ['stripeCheckoutSessionId', 'stripePaymentIntentId', 'paypalOrderId', 'paypalCaptureId', 'paypalRefundId']) {
+    assert.equal(payload.mysteryBoxPurchases[0][field], undefined, `champ ${field} retiré du coffret`);
+  }
   assert.equal(payload.certificates.length, 1);
   assert.equal(payload.badges.length, 0);
   assert.equal(serialized.includes(other.email), false, 'aucune donnée de l’autre lecteur');
+
+  const sensitiveIds = [
+    reader.stripeCustomerId,
+    data.order.stripeCheckoutSessionId, data.order.stripePaymentIntentId,
+    data.order.paypalOrderId, data.order.paypalCaptureId, data.order.paypalRefundId,
+    data.donation.stripeCheckoutSessionId, data.donation.stripeInvoiceId,
+    data.donation.stripePaymentIntentId, data.donation.paypalOrderId, data.donation.paypalCaptureId,
+    data.recurringDonation.stripeSubscriptionId, data.recurringDonation.stripeCustomerId,
+    data.recurringDonation.stripeCheckoutSessionId,
+    data.subscription.stripeSubscriptionId, data.subscription.stripeCustomerId,
+    data.subscription.stripeCheckoutSessionId,
+    data.boxPurchase.stripeCheckoutSessionId, data.boxPurchase.stripePaymentIntentId
+  ].filter(Boolean);
+  for (const identifier of sensitiveIds) {
+    assert.equal(serialized.includes(identifier), false, `identifiant de paiement présent dans l’export : ${identifier}`);
+  }
 
   const audit = await env.models.AuditLog.findOne({ where: { action: 'EXPORT_PERSONAL_DATA' } });
   assert.ok(audit);

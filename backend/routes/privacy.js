@@ -39,7 +39,8 @@ const accountDeletionSchema = z.object({
 /* Champs techniques ou de paiement retirés de l'export (aucun secret). */
 const PRIVATE_ORDER_FIELDS = [
   'idempotencyKey', 'lastStripeSyncAt', 'stripeCheckoutSessionId', 'stripePaymentIntentId',
-  'stripeInvoiceId', 'paypalOrderId', 'paypalCaptureId', 'paypalRefundId', 'stripeCustomerId',
+  'stripeInvoiceId', 'stripeRefundId', 'stripePriceId', 'stripeProductId',
+  'paypalOrderId', 'paypalCaptureId', 'paypalRefundId', 'stripeCustomerId',
   // Identifiant d'abonnement Stripe (abonnements et dons récurrents) :
   // référence technique de paiement, jamais exportée.
   'stripeSubscriptionId'
