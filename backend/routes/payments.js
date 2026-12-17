@@ -337,6 +337,30 @@ async function enqueueOrderConfirmationEmail(order, transaction) {
   });
 }
 
+/** Met en file l'e-mail d'expédition, avec la facture jointe par le processeur. */
+async function enqueueOrderShippedEmail(order) {
+  if (!order?.userId) return;
+  const reader = await User.findByPk(order.userId);
+  if (!reader) return;
+  const language = requestedLanguage(reader.language);
+  await enqueueTransactionalEmail({
+    templateCode: 'order_shipped',
+    userId: reader.id,
+    variables: {
+      orderId: order.id,
+      orderNumber: order.orderNumber || String(order.id),
+      total: order.total,
+      currency: order.currency,
+      trackingNumber: order.trackingNumber || '—',
+      ...(await orderEmailVariables(order, language)),
+      actionUrl: orderActionUrl(order, language),
+      // Demande au processeur de file de joindre la facture numérotée.
+      attachInvoice: true
+    },
+    dedupeKey: `order-shipped:${order.id}`
+  });
+}
+
 /** Met en file le reçu d'un don (ponctuel ou récurrent), dans la transaction. */
 async function enqueueDonationReceiptEmail(donation, { campaign, transaction } = {}) {
   if (!donation?.userId) return;
@@ -3647,6 +3671,7 @@ router.patch('/admin/store-orders/:id/fulfillment', ...admins, validateBody(sche
       return res.status(409).json({ message: 'This order does not contain printed books.' });
     }
 
+    const previousFulfillmentStatus = order.fulfillmentStatus;
     const transitions = { unfulfilled: 0, processing: 1, shipped: 2, delivered: 3 };
     if (req.body.fulfillmentStatus &&
       transitions[req.body.fulfillmentStatus] < transitions[order.fulfillmentStatus]) {
@@ -3667,6 +3692,13 @@ router.patch('/admin/store-orders/:id/fulfillment', ...admins, validateBody(sche
     await recordAudit(req, 'UPDATE_STORE_ORDER_FULFILLMENT', 'StoreOrder', order.id, {
       fulfillmentStatus: order.fulfillmentStatus
     });
+    if (previousFulfillmentStatus !== 'shipped' && values.fulfillmentStatus === 'shipped') {
+      try {
+        await enqueueOrderShippedEmail(order);
+      } catch (error) {
+        logError(`Échec de la mise en file de l’e-mail d’expédition de la commande ${order.id} :`, error);
+      }
+    }
     res.json(order);
   } catch (error) {
     next(error);

@@ -57,18 +57,18 @@ async function processDueReminders({ limit = 100, now = new Date() } = {}) {
       // SMTP ne réattribue jamais un nouveau numéro à la même commande.
       let attachments = [];
       let invoiceNumber = null;
-      if (reminder.code === 'order_confirmation' && reminder.metadata?.attachInvoice === true) {
+      if (reminder.metadata?.attachInvoice === true) {
         try {
           const generated = await orderConfirmationAttachment(reminder.metadata.orderId);
           attachments = [generated.attachment];
           invoiceNumber = generated.invoice.number;
         } catch (error) {
           // Une commande absente (ligne de test ou donnée purgée) ne doit pas
-          // bloquer la confirmation ; une vraie panne, elle, reste réessayée.
+          // bloquer l'e-mail ; une vraie panne, elle, reste réessayée.
           const ignorable = ['ORDER_NOT_FOUND', 'SequelizeForeignKeyConstraintError', 'ER_NO_REFERENCED_ROW_2'];
           const kinds = [error?.code, error?.name].filter(Boolean);
           if (!kinds.some((kind) => ignorable.includes(kind))) throw error;
-          logError(`Facture indisponible pour la commande ${reminder.metadata.orderId} : confirmation envoyée sans pièce jointe.`);
+          logError(`Facture indisponible pour la commande ${reminder.metadata.orderId} : e-mail envoyé sans pièce jointe.`);
         }
       }
 

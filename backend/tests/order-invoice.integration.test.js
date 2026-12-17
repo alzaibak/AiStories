@@ -80,7 +80,14 @@ async function cleanup(rows) {
   for (const row of rows) {
     if (!row?.order) continue;
     await OrderInvoice.destroy({ where: { orderId: row.order.id } });
-    await ScheduledReminder.destroy({ where: { dedupeKey: `invoice-test:${row.order.id}` } });
+    await ScheduledReminder.destroy({
+      where: {
+        dedupeKey: [
+          `invoice-test:${row.order.id}`,
+          `order-shipped:${row.order.id}:${row.user.id}`
+        ]
+      }
+    });
     await StoreOrderItem.destroy({ where: { orderId: row.order.id } });
     await StoreOrder.destroy({ where: { id: row.order.id } });
     if (row.book) await Book.destroy({ where: { id: row.book.id } });
@@ -195,7 +202,90 @@ test('la facture n’est téléchargeable que par le propriétaire de la command
   assert.equal(guest.status, 401);
 });
 
-test('la confirmation de commande joint la facture avec le même numéro', async (t) => {
+test('le passage au statut shipped met en file l’e-mail d’expédition avec la facture', async (t) => {
+  const row = await createOrder({ title: 'Commande à expédier' });
+  await StoreOrderItem.update({ formatSnapshot: 'print' }, { where: { orderId: row.order.id } });
+  const admin = await User.create({
+    email: `ship-admin-${suffix()}@example.test`,
+    firstName: 'Admin',
+    lastName: 'Test',
+    passwordHash: 'invoice-test-hash',
+    role: 'ADMIN',
+    status: 'ACTIVE',
+    language: 'fr',
+    emailVerifiedAt: new Date()
+  });
+  t.after(async () => {
+    await cleanup([row]);
+    await User.destroy({ where: { id: admin.id } });
+  });
+
+  const { router: paymentsRouter } = require('../routes/payments');
+  const { createSessionToken } = require('../utils/sessionToken');
+  const { apiErrorResponse, requestLanguage } = require('../utils/apiErrors');
+  const app = express();
+  app.use(express.json());
+  app.use('/api/v1', paymentsRouter);
+  app.use('/api/v1', (req, res) => res.status(404).json({ message: 'Route API introuvable.' }));
+  app.use((error, req, res, next) => {
+    if (res.headersSent) return next(error);
+    const response = apiErrorResponse(error, requestLanguage(req));
+    res.status(response.status).json(response.body);
+  });
+  const server = http.createServer(app);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise((resolve) => {
+    server.close(resolve);
+    server.closeIdleConnections?.();
+    setTimeout(() => server.closeAllConnections?.(), 50);
+  }));
+  const base = `http://127.0.0.1:${server.address().port}/api/v1`;
+  const token = createSessionToken(admin);
+  const patchFulfillment = (body) => fetch(`${base}/admin/store-orders/${row.order.id}/fulfillment`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      'Accept-Language': 'fr',
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15000)
+  });
+
+  const processing = await patchFulfillment({ fulfillmentStatus: 'processing' });
+  assert.equal(processing.status, 200);
+  assert.equal(await ScheduledReminder.count({
+    where: { dedupeKey: `order-shipped:${row.order.id}:${row.user.id}` }
+  }), 0, 'aucun e-mail avant l’expédition');
+
+  const shipped = await patchFulfillment({ fulfillmentStatus: 'shipped', trackingNumber: 'SUIVI-42' });
+  assert.equal(shipped.status, 200);
+  const shippedOrder = await shipped.json();
+  assert.equal(shippedOrder.fulfillmentStatus, 'shipped');
+  assert.ok(shippedOrder.shippedAt);
+
+  const queued = await ScheduledReminder.findOne({
+    where: { dedupeKey: `order-shipped:${row.order.id}:${row.user.id}` }
+  });
+  assert.ok(queued, 'l’e-mail d’expédition est dans la file');
+  assert.equal(queued.code, 'order_shipped');
+  assert.equal(queued.preferenceCategory, 'transactional');
+  assert.equal(queued.status, 'pending');
+  assert.equal(queued.metadata.orderId, row.order.id);
+  assert.equal(queued.metadata.trackingNumber, 'SUIVI-42');
+  assert.equal(queued.metadata.attachInvoice, true);
+  assert.equal(queued.metadata.currency, 'EUR');
+  assert.match(queued.metadata.actionUrl, new RegExp(`/fr/orders/${row.order.id}/thank-you$`));
+
+  const repeated = await patchFulfillment({ fulfillmentStatus: 'shipped', trackingNumber: 'SUIVI-42' });
+  assert.equal(repeated.status, 200);
+  assert.equal(await ScheduledReminder.count({
+    where: { code: 'order_shipped', dedupeKey: `order-shipped:${row.order.id}:${row.user.id}` }
+  }), 1, 'un seul e-mail pour la même expédition');
+});
+
+test('les e-mails de commande joignent la facture avec le même numéro', async (t) => {
   const row = await createOrder({ title: 'Un titre arabe : حكاية القمر' });
   t.after(() => cleanup([row]));
 
@@ -226,17 +316,35 @@ test('la confirmation de commande joint la facture avec le même numéro', async
       Object.assign(this, values);
     }
   };
+  const shippedReminder = {
+    id: 2,
+    userId: fakeUser.id,
+    code: 'order_shipped',
+    preferenceCategory: 'transactional',
+    status: 'pending',
+    attempts: 0,
+    scheduledAt: new Date(Date.now() - 60_000),
+    metadata: {
+      orderId: row.order.id,
+      attachInvoice: true,
+      trackingNumber: 'SUIVI-42',
+      actionUrl: 'http://127.0.0.1:8080/fr/orders/1/thank-you'
+    },
+    async update(values) {
+      Object.assign(this, values);
+    }
+  };
   const original = {
     user: models.User,
     scheduledReminder: models.ScheduledReminder,
     transaction: models.sequelize.transaction,
     sendTemplateEmail: email.sendTemplateEmail
   };
-  let captured = null;
+  const captured = [];
   models.User = { findByPk: async () => fakeUser };
   models.ScheduledReminder = {
-    async findAll() { return [{ id: reminder.id }]; },
-    async findByPk() { return reminder; }
+    async findAll() { return [{ id: reminder.id }, { id: shippedReminder.id }]; },
+    async findByPk(id) { return id === reminder.id ? reminder : shippedReminder; }
   };
   models.sequelize.transaction = async () => ({
     LOCK: { UPDATE: 'UPDATE' },
@@ -245,7 +353,7 @@ test('la confirmation de commande joint la facture avec le même numéro', async
     async rollback() { this.finished = true; }
   });
   email.sendTemplateEmail = async (options) => {
-    captured = options;
+    captured.push(options);
     return true;
   };
 
@@ -253,20 +361,31 @@ test('la confirmation de commande joint la facture avec le même numéro', async
     // Import après les doublures : le processeur capture `sendTemplateEmail`.
     const { processDueReminders } = require('../utils/reminders');
     const result = await processDueReminders({ now: new Date() });
-    assert.equal(result.sent, 1);
+    assert.equal(result.sent, 2);
     assert.equal(reminder.status, 'sent');
-    assert.equal(captured.templateCode, 'order_confirmation');
-    assert.equal(captured.attachments.length, 1, 'la confirmation porte la facture');
-    assert.match(captured.attachments[0].filename, /^facture-IS-\d{4}-\d{6}\.pdf$/);
-    assert.equal(captured.variables.invoiceNumber, captured.attachments[0].filename
+    assert.equal(shippedReminder.status, 'sent');
+    const confirmation = captured.find((options) => options.templateCode === 'order_confirmation');
+    const shipping = captured.find((options) => options.templateCode === 'order_shipped');
+    assert.ok(confirmation);
+    assert.ok(shipping);
+    assert.equal(confirmation.attachments.length, 1, 'la confirmation porte la facture');
+    assert.match(confirmation.attachments[0].filename, /^facture-IS-\d{4}-\d{6}\.pdf$/);
+    assert.equal(confirmation.variables.invoiceNumber, confirmation.attachments[0].filename
       .replace(/^facture-/, '')
       .replace(/\.pdf$/, ''));
+    assert.equal(shipping.attachments.length, 1, 'l’expédition porte la facture');
+    assert.equal(shipping.attachments[0].filename, confirmation.attachments[0].filename, 'même facture');
+    assert.equal(shipping.variables.invoiceNumber, confirmation.variables.invoiceNumber);
+    assert.equal(shipping.variables.trackingNumber, 'SUIVI-42');
 
     const invoice = await getOrCreateOrderInvoice(row.order.id);
-    assert.equal(captured.variables.invoiceNumber, invoice.number);
-    const document = await PDFDocument.load(captured.attachments[0].content);
+    assert.equal(confirmation.variables.invoiceNumber, invoice.number);
+    const document = await PDFDocument.load(confirmation.attachments[0].content);
     assert.equal(document.getTitle(), `Facture ${invoice.number}`);
     assert.ok(String(document.getKeywords() || '').includes('حكاية القمر'), 'titre arabe présent');
+    const shippingDocument = await PDFDocument.load(shipping.attachments[0].content);
+    assert.equal(shippingDocument.getTitle(), `Facture ${invoice.number}`);
+    assert.ok(String(shippingDocument.getKeywords() || '').includes('حكاية القمر'), 'titre arabe présent dans l’expédition');
   } finally {
     models.User = original.user;
     models.ScheduledReminder = original.scheduledReminder;
