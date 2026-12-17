@@ -202,7 +202,9 @@ const CATEGORY_ORDER = ['reading', 'quiz', 'streak', 'collection', 'competition'
 
 /**
  * Reader-facing order label. `paid` is not ready yet (processing), `fulfilled`
- * means the order is complete — the two must never be confused.
+ * means the order is complete — the two must never be confused. An order
+ * marked delivered is shown as delivered even if its payment status is still
+ * `paid`.
  */
 function orderStatusLabel(order: {
   status: string;
@@ -217,12 +219,11 @@ function orderStatusLabel(order: {
   if (status === 'amount_mismatch') return t('قيد المراجعة');
   if (status === 'pending' || status === 'pending_payment' || status === 'unpaid' || status === 'incomplete') return t('بانتظار الدفع');
   if (['canceled', 'cancelled', 'expired', 'failed'].includes(status)) return t('ملغى');
-  if (status === 'fulfilled') {
-    // A digital order is complete as soon as it is delivered; only a printed
-    // order has a delivery step worth showing.
-    if (isPhysical && order.fulfillmentStatus === 'delivered') return t('تم التوصيل');
-    return t('مكتمل');
-  }
+  // Only a printed order has a delivery step worth showing, but a paid order
+  // already marked delivered must never look stuck in preparation even if its
+  // item format is missing.
+  if (order.fulfillmentStatus === 'delivered' && (isPhysical || status === 'paid')) return t('تم التوصيل');
+  if (status === 'fulfilled') return t('مكتمل');
   if (isPhysical && order.fulfillmentStatus === 'shipped') return t('تم الشحن');
   return t('قيد التجهيز');
 }
