@@ -182,6 +182,18 @@ async function createStoreOrder({ order, title, returnUrl, cancelUrl }) {
   });
 }
 
+/** Read an existing order, including its captures and refunds. */
+async function getOrder(orderId) {
+  if (!orderId) throw paypalError(400, 'The PayPal order is invalid.', 'PAYPAL_ORDER_INVALID');
+  return callPaypal(`/v2/checkout/orders/${encodeURIComponent(orderId)}`);
+}
+
+/** Read the real status of a capture (COMPLETED, PARTIALLY_REFUNDED, REFUNDED...). */
+async function getCapture(captureId) {
+  if (!captureId) throw paypalError(409, 'This payment has no PayPal capture.', 'PAYPAL_CAPTURE_MISSING');
+  return callPaypal(`/v2/payments/captures/${encodeURIComponent(captureId)}`);
+}
+
 /** Approval link of an existing, still payable order (idempotent replay). */
 async function orderApprovalUrl(orderId) {
   const payload = await callPaypal(`/v2/checkout/orders/${encodeURIComponent(orderId)}`);
@@ -218,18 +230,19 @@ async function captureOrder(orderId) {
   return { order: captured, capture };
 }
 
-async function refundCapture({ captureId, amountMinor, currency, note }) {
+async function refundCapture({ captureId, amountMinor, currency, note, requestId, customId }) {
   if (!captureId) {
     throw paypalError(409, 'This donation has no PayPal capture to refund.', 'PAYPAL_CAPTURE_MISSING');
   }
   return callPaypal(`/v2/payments/captures/${encodeURIComponent(captureId)}/refund`, {
     method: 'POST',
-    headers: { 'PayPal-Request-Id': `refund-paypal-capture-${captureId}` },
+    headers: { 'PayPal-Request-Id': requestId || `refund-paypal-capture-${captureId}` },
     body: {
       amount: {
         currency_code: String(currency || 'EUR').toUpperCase(),
         value: amountValue(amountMinor, currency)
       },
+      ...(customId ? { custom_id: String(customId).slice(0, 127) } : {}),
       note_to_payer: String(note || '').slice(0, 255)
     }
   });
@@ -274,6 +287,8 @@ module.exports = {
   amountValue,
   createOrder,
   createStoreOrder,
+  getOrder,
+  getCapture,
   orderApprovalUrl,
   captureOrder,
   refundCapture,
