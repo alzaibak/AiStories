@@ -772,6 +772,221 @@ test('suppression vérifie aussi la date des échéances enfants', async (t) => 
   assert.ok(await AiStoriesCommandeArchive.findByPk(commande.id));
 });
 
+test('suppression groupée allOver10Years : seules les archives de plus de 10 ans sont supprimées, registre et audits créés', async (t) => {
+  const admin = await createUser('ADMIN');
+  const prefix = `ARC-ALL10-${suffix()}`;
+  const past = yearsAgo(11);
+  const deletionDateForRecent = archiveService.addYears(yearsAgo(4), 10);
+  const childFutureDeletion = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+  const createdArchives = [];
+
+  async function createArchive(numero, {
+    type = 'achat',
+    deletionDate,
+    datePaiement = past,
+    paymentDates = [],
+    invoiceDates = []
+  }) {
+    const archive = await AiStoriesCommandeArchive.create({
+      id_commande_source: 900000000 + Math.floor(Math.random() * 90000000),
+      type_commande: type,
+      numero_commande: numero,
+      statut: 'paid',
+      prix_total: '50.00',
+      devise: 'EUR',
+      date_paiement: datePaiement,
+      date_conservation_fin: deletionDate,
+      date_archivage: yearsAgo(2),
+      date_suppression_autorisee: deletionDate,
+      archive_par: 'système'
+    });
+    for (let index = 0; index < paymentDates.length; index += 1) {
+      await AiStoriesPaiementArchive.create({
+        id_commande_archive: archive.id,
+        type_commande: type,
+        numero_commande: numero,
+        montant: '50.00',
+        devise: 'EUR',
+        date_paiement: datePaiement,
+        date_archivage: yearsAgo(2),
+        date_suppression_autorisee: paymentDates[index],
+        archive_par: 'système'
+      });
+    }
+    for (let index = 0; index < invoiceDates.length; index += 1) {
+      await AiStoriesFactureArchive.create({
+        id_commande_archive: archive.id,
+        numero_commande: numero,
+        numero_facture: `${numero}-F${index + 1}`,
+        date_facture: datePaiement,
+        prix_total: '50.00',
+        devise: 'EUR',
+        snapshot: {},
+        date_archivage: yearsAgo(2),
+        date_suppression_autorisee: invoiceDates[index],
+        archive_par: 'système'
+      });
+    }
+    createdArchives.push(archive);
+    return archive;
+  }
+
+  const eligiblePurchase = await createArchive(`${prefix}-OLD-ACHAT`, {
+    deletionDate: past,
+    paymentDates: [past],
+    invoiceDates: [past]
+  });
+  const eligibleSubscription = await createArchive(`${prefix}-OLD-ABO`, {
+    type: 'abonnement',
+    deletionDate: past,
+    paymentDates: [past, past],
+    invoiceDates: [past, past]
+  });
+  const nonEligibleRecent = await createArchive(`${prefix}-RECENT`, {
+    deletionDate: deletionDateForRecent,
+    datePaiement: yearsAgo(4)
+  });
+  const nonEligibleChildFuture = await createArchive(`${prefix}-ENFANT-FUTUR`, {
+    type: 'abonnement',
+    deletionDate: past,
+    paymentDates: [past, childFutureDeletion],
+    invoiceDates: [past, childFutureDeletion]
+  });
+  const eligibleNumeros = [eligiblePurchase.numero_commande, eligibleSubscription.numero_commande];
+  const nonEligibleNumeros = [nonEligibleRecent.numero_commande, nonEligibleChildFuture.numero_commande];
+  const ourArchiveIds = createdArchives.map((archive) => archive.id);
+
+  t.after(async () => {
+    for (const archive of createdArchives) {
+      const stillExists = await AiStoriesCommandeArchive.findByPk(archive.id);
+      if (stillExists) {
+        await sequelize.transaction(async (transaction) => {
+          await archiveService.deleteArchiveCommandeRows(archive.id, transaction);
+        });
+      }
+    }
+    await User.destroy({ where: { id: admin.id } }).catch(() => {});
+  });
+
+  const router = require('../routes/aistoriesArchives');
+  const server = await startServer(router);
+  t.after(() => server.close());
+  const adminToken = createSessionToken(admin);
+
+  const now = new Date();
+  const allBefore = await AiStoriesCommandeArchive.findAll({
+    attributes: archiveService.effectiveDeletionDateAttributes()
+  });
+  const eligibleBefore = allBefore.filter((archive) =>
+    new Date(archiveService.effectiveDeletionDateValue(archive)).getTime() <= now.getTime()
+  );
+  const nonEligibleBefore = allBefore.filter((archive) =>
+    new Date(archiveService.effectiveDeletionDateValue(archive)).getTime() > now.getTime()
+  );
+  const eligibleBeforeIds = eligibleBefore.map((archive) => archive.id).sort((a, b) => a - b);
+  const nonEligibleBeforeIds = nonEligibleBefore.map((archive) => archive.id).sort((a, b) => a - b);
+  assert.ok(eligibleBeforeIds.includes(eligiblePurchase.id));
+  assert.ok(eligibleBeforeIds.includes(eligibleSubscription.id));
+  assert.ok(nonEligibleBeforeIds.includes(nonEligibleRecent.id));
+  assert.ok(nonEligibleBeforeIds.includes(nonEligibleChildFuture.id));
+  assert.equal(
+    eligibleBeforeIds.length,
+    2,
+    'seules les deux archives de test créées sont éligibles ; aucune archive tierce ne doit être supprimée'
+  );
+
+  const batch = await request(server.base, 'POST', '/admin/aistories-archives/delete-batch', {
+    token: adminToken,
+    body: { ids: [], allOver10Years: true }
+  });
+  assert.equal(batch.status, 200, JSON.stringify(batch.data));
+  assert.equal(batch.data.deleted, eligibleBeforeIds.length);
+  assert.deepEqual(
+    batch.data.commandes.map((commande) => commande.id).sort((a, b) => a - b),
+    eligibleBeforeIds,
+    'la réponse ne contient que les archives éligibles'
+  );
+  // Les deux archives de plus de 10 ans et leurs enfants sont supprimés.
+  const remainingOurArchives = await AiStoriesCommandeArchive.findAll({
+    where: { id: ourArchiveIds },
+    attributes: ['id'],
+    order: [['id', 'ASC']]
+  });
+  assert.deepEqual(
+    remainingOurArchives.map((archive) => archive.id).sort((a, b) => a - b),
+    [nonEligibleRecent.id, nonEligibleChildFuture.id].sort((a, b) => a - b),
+    'il ne reste que les deux archives non éligibles'
+  );
+  for (const archive of [eligiblePurchase, eligibleSubscription]) {
+    assert.equal(await AiStoriesCommandeArchive.findByPk(archive.id), null);
+  }
+  const eligibleIds = [eligiblePurchase.id, eligibleSubscription.id];
+  assert.equal(await AiStoriesPaiementArchive.count({ where: { id_commande_archive: eligibleIds } }), 0);
+  assert.equal(await AiStoriesFactureArchive.count({ where: { id_commande_archive: eligibleIds } }), 0);
+
+  // Les archives non éligibles restent intactes, avec leurs enfants.
+  assert.equal(
+    await AiStoriesCommandeArchive.count({ where: { id: nonEligibleBeforeIds } }),
+    nonEligibleBeforeIds.length,
+    'toutes les archives non éligibles restent présentes'
+  );
+  const recentAfter = await AiStoriesCommandeArchive.findByPk(nonEligibleRecent.id);
+  assert.ok(recentAfter);
+  assert.equal(Number(recentAfter.prix_total), 50);
+  assert.ok(
+    Math.abs(new Date(recentAfter.date_suppression_autorisee).getTime() - deletionDateForRecent.getTime()) < 2000,
+    'la date de suppression de l’archive récente est inchangée'
+  );
+  const childFutureAfter = await AiStoriesCommandeArchive.findByPk(nonEligibleChildFuture.id);
+  assert.ok(childFutureAfter);
+  assert.equal(Number(childFutureAfter.prix_total), 50);
+  assert.ok(
+    Math.abs(new Date(childFutureAfter.date_suppression_autorisee).getTime() - past.getTime()) < 2000,
+    'la date de l’archive protégée par un enfant futur est inchangée'
+  );
+  assert.equal(await AiStoriesPaiementArchive.count({ where: { id_commande_archive: nonEligibleChildFuture.id } }), 2);
+  assert.equal(await AiStoriesFactureArchive.count({ where: { id_commande_archive: nonEligibleChildFuture.id } }), 2);
+  const childPayments = await AiStoriesPaiementArchive.findAll({
+    where: { id_commande_archive: nonEligibleChildFuture.id }
+  });
+  assert.ok(
+    childPayments.some((payment) =>
+      Math.abs(new Date(payment.date_suppression_autorisee).getTime() - childFutureDeletion.getTime()) < 2000
+    ),
+    'le paiement futur de l’archive non éligible est conservé'
+  );
+
+  // Registre : une entrée par archive supprimée, aucune pour les non éligibles.
+  assert.equal(await AiStoriesDeletedRegistry.count({ where: { numero_commande: eligibleNumeros } }), 2);
+  for (const numero of eligibleNumeros) {
+    const registry = await AiStoriesDeletedRegistry.findOne({ where: { numero_commande: numero } });
+    assert.ok(registry, `entrée de registre attendue pour ${numero}`);
+    assert.equal(registry.numero_commande, numero);
+    assert.equal(Number(registry.id_admin), admin.id);
+    assert.ok(Number.isFinite(new Date(registry.date_suppression).getTime()));
+  }
+  assert.equal(await AiStoriesDeletedRegistry.count({ where: { numero_commande: nonEligibleNumeros } }), 0);
+
+  // Audit : une entrée DELETE_AFTER_10_YEARS par archive supprimée, aucune pour les non éligibles.
+  const deleteLogs = await AiStoriesAuditLog.findAll({
+    where: { action: 'DELETE_AFTER_10_YEARS', id_commande: eligibleNumeros }
+  });
+  assert.equal(deleteLogs.length, 2);
+  for (const log of deleteLogs) {
+    assert.ok(eligibleNumeros.includes(log.id_commande));
+    assert.equal(Number(log.id_admin), admin.id);
+    assert.deepEqual(Object.keys(log.detail).sort(), ['date_suppression', 'numero_commande']);
+    assert.equal(log.detail.numero_commande, log.id_commande);
+    assert.ok(Number.isFinite(Date.parse(log.detail.date_suppression)));
+  }
+  assert.equal(
+    await AiStoriesAuditLog.count({
+      where: { action: 'DELETE_AFTER_10_YEARS', id_commande: nonEligibleNumeros }
+    }),
+    0
+  );
+});
+
 test('abonnement à plusieurs paiements : liste et compteur utilisent la date effective de suppression', async (t) => {
   const admin = await createUser('ADMIN');
   const owner = await createUser();
