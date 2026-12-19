@@ -8,6 +8,7 @@ const fetch = require('./support/localFetch');
 process.env.JWT_SECRET_KEY = process.env.JWT_SECRET_KEY || 'order-shipped-status-test-secret-'.repeat(3);
 
 const { app } = require('../index');
+const models = require('../models');
 const {
   AuditLog,
   Book,
@@ -15,7 +16,8 @@ const {
   StoreOrder,
   StoreOrderItem,
   User
-} = require('../models');
+} = models;
+const archiveService = require('../utils/aistoriesArchives');
 const { createSessionToken } = require('../utils/sessionToken');
 const { shippedEmailDedupeKey } = require('../utils/orderShippedEmail');
 
@@ -119,15 +121,19 @@ test.before(async () => {
 
 test.after(async () => {
   if (order) {
-    await ScheduledReminder.destroy({ where: { code: 'order_shipped', userId: reader.id } }).catch(() => {});
-    await StoreOrderItem.destroy({ where: { orderId: order.id } }).catch(() => {});
-    await StoreOrder.destroy({ where: { id: order.id } }).catch(() => {});
+    await ScheduledReminder.destroy({ where: { code: 'order_shipped', userId: reader.id } });
+    // Commande payée protégée : passer par le retrait source prévu par l'archivage
+    // (drapeau de session + options.aistoriesArchiveMove), qui laisse la base
+    // supprimer en cascade les lignes de commande.
+    await models.sequelize.transaction(async (transaction) => {
+      await archiveService.deleteSourceOrder(order.id, transaction);
+    });
   }
-  if (book) await Book.destroy({ where: { id: book.id } }).catch(() => {});
+  if (book) await Book.destroy({ where: { id: book.id } });
   for (const user of [admin, reader]) {
     if (!user) continue;
-    await AuditLog.destroy({ where: { userId: user.id } }).catch(() => {});
-    await User.destroy({ where: { id: user.id } }).catch(() => {});
+    await AuditLog.destroy({ where: { userId: user.id } });
+    await User.destroy({ where: { id: user.id } });
   }
   if (server) await new Promise((resolve) => server.close(resolve));
 });

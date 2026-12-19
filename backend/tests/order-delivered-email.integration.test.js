@@ -10,6 +10,7 @@ const fetch = require('./support/localFetch');
 process.env.JWT_SECRET_KEY = process.env.JWT_SECRET_KEY || 'delivered-email-test-secret-'.repeat(3);
 
 const models = require('../models');
+const archiveService = require('../utils/aistoriesArchives');
 const { templateCopy, escapeHtml } = require('../utils/emailLayout');
 const { composeTemplateMessage } = require('../utils/email');
 const policy = require('../utils/returns/policy');
@@ -20,8 +21,6 @@ const {
   Book,
   StoreOrder,
   StoreOrderItem,
-  StoreOrderEvent,
-  OrderInvoice,
   ScheduledReminder,
   EmailDelivery,
   AuditLog
@@ -33,18 +32,20 @@ function suffix() {
 
 async function cleanupRow(row, admin) {
   if (row?.order) {
-    await EmailDelivery.destroy({ where: { userId: row.order.userId } }).catch(() => {});
-    await OrderInvoice.destroy({ where: { orderId: row.order.id } }).catch(() => {});
-    await ScheduledReminder.destroy({ where: { userId: row.order.userId } }).catch(() => {});
-    await StoreOrderEvent.destroy({ where: { orderId: row.order.id } }).catch(() => {});
-    await StoreOrderItem.destroy({ where: { orderId: row.order.id } }).catch(() => {});
-    await StoreOrder.destroy({ where: { id: row.order.id } }).catch(() => {});
+    await EmailDelivery.destroy({ where: { userId: row.order.userId } });
+    await ScheduledReminder.destroy({ where: { userId: row.order.userId } });
+    // Commande payée protégée : passer par le retrait source prévu par l'archivage
+    // (drapeau de session + options.aistoriesArchiveMove), qui laisse la base
+    // supprimer en cascade la facture, les événements et les lignes de commande.
+    await models.sequelize.transaction(async (transaction) => {
+      await archiveService.deleteSourceOrder(row.order.id, transaction);
+    });
   }
-  if (row?.book) await Book.destroy({ where: { id: row.book.id } }).catch(() => {});
-  if (row?.user) await User.destroy({ where: { id: row.user.id } }).catch(() => {});
+  if (row?.book) await Book.destroy({ where: { id: row.book.id } });
+  if (row?.user) await User.destroy({ where: { id: row.user.id } });
   if (admin) {
-    await AuditLog.destroy({ where: { userId: admin.id } }).catch(() => {});
-    await User.destroy({ where: { id: admin.id } }).catch(() => {});
+    await AuditLog.destroy({ where: { userId: admin.id } });
+    await User.destroy({ where: { id: admin.id } });
   }
 }
 

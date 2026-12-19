@@ -9,13 +9,15 @@ const crypto = require('node:crypto');
 const fetch = require('./support/localFetch');
 
 const { app } = require('../index');
+const models = require('../models');
 const {
   PrivateDocument,
   StoreOrder,
   ReturnRequest,
   User,
   AuditLog
-} = require('../models');
+} = models;
+const archiveService = require('../utils/aistoriesArchives');
 const { createSessionToken } = require('../utils/sessionToken');
 const { localStoragePath } = require('../utils/documentStorage');
 
@@ -110,17 +112,23 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  if (order) await PrivateDocument.destroy({ where: { entityType: 'order', entityId: order.id } }).catch(() => {});
-  if (returnRequest) await PrivateDocument.destroy({ where: { entityType: 'return', entityId: returnRequest.id } }).catch(() => {});
-  if (reader) await PrivateDocument.destroy({ where: { entityType: 'customer', entityId: reader.id } }).catch(() => {});
-  if (returnRequest) await ReturnRequest.destroy({ where: { id: returnRequest.id } }).catch(() => {});
-  if (order) await StoreOrder.destroy({ where: { id: order.id } }).catch(() => {});
-  if (reader) await AuditLog.destroy({ where: { userId: reader.id } }).catch(() => {});
-  if (admin) {
-    await AuditLog.destroy({ where: { userId: admin.id } }).catch(() => {});
-    await User.destroy({ where: { id: admin.id } }).catch(() => {});
+  if (order) await PrivateDocument.destroy({ where: { entityType: 'order', entityId: order.id } });
+  if (returnRequest) await PrivateDocument.destroy({ where: { entityType: 'return', entityId: returnRequest.id } });
+  if (reader) await PrivateDocument.destroy({ where: { entityType: 'customer', entityId: reader.id } });
+  if (order) {
+    // Commande payée protégée : passer par le retrait source prévu par l'archivage
+    // (drapeau de session + options.aistoriesArchiveMove), qui laisse la base
+    // supprimer en cascade la demande de retour liée.
+    await models.sequelize.transaction(async (transaction) => {
+      await archiveService.deleteSourceOrder(order.id, transaction);
+    });
   }
-  if (reader) await User.destroy({ where: { id: reader.id } }).catch(() => {});
+  if (reader) await AuditLog.destroy({ where: { userId: reader.id } });
+  if (admin) {
+    await AuditLog.destroy({ where: { userId: admin.id } });
+    await User.destroy({ where: { id: admin.id } });
+  }
+  if (reader) await User.destroy({ where: { id: reader.id } });
   if (server) await new Promise((resolve) => server.close(resolve));
   if (previousStorageRoot === undefined) delete process.env.STORAGE_LOCAL_DIRECTORY;
   else process.env.STORAGE_LOCAL_DIRECTORY = previousStorageRoot;
