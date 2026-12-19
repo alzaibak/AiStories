@@ -987,6 +987,160 @@ test('suppression groupée allOver10Years : seules les archives de plus de 10 an
   );
 });
 
+test('suppression groupée allOver10Years avec filtres : seules les archives filtrées éligibles sont supprimées', async (t) => {
+  const admin = await createUser('ADMIN');
+  const prefix = `ARC-ALL10F-${suffix()}`;
+  const otherPrefix = `ARC-HORS-${suffix()}`;
+  const past = yearsAgo(11);
+  const futureDeletion = archiveService.addYears(yearsAgo(4), 10);
+  const filterDay = past.toISOString().slice(0, 10);
+  const outOfDatePayment = new Date(past.getTime() + 2 * 24 * 60 * 60 * 1000);
+  const created = [];
+
+  async function createArchive(numero, {
+    type = 'achat',
+    deletionDate = past,
+    total = '35.00',
+    datePaiement = past
+  } = {}) {
+    const archive = await AiStoriesCommandeArchive.create({
+      id_commande_source: 880000000 + Math.floor(Math.random() * 80000000),
+      type_commande: type,
+      numero_commande: numero,
+      statut: 'paid',
+      prix_total: total,
+      devise: 'EUR',
+      date_paiement: datePaiement,
+      date_conservation_fin: deletionDate,
+      date_archivage: yearsAgo(2),
+      date_suppression_autorisee: deletionDate,
+      archive_par: 'système'
+    });
+    await AiStoriesPaiementArchive.create({
+      id_commande_archive: archive.id,
+      type_commande: type,
+      numero_commande: numero,
+      montant: total,
+      devise: 'EUR',
+      date_paiement: datePaiement,
+      date_archivage: yearsAgo(2),
+      date_suppression_autorisee: deletionDate,
+      archive_par: 'système'
+    });
+    await AiStoriesFactureArchive.create({
+      id_commande_archive: archive.id,
+      numero_commande: numero,
+      numero_facture: `${numero}-F1`,
+      date_facture: datePaiement,
+      prix_total: total,
+      devise: 'EUR',
+      snapshot: {},
+      date_archivage: yearsAgo(2),
+      date_suppression_autorisee: deletionDate,
+      archive_par: 'système'
+    });
+    created.push(archive);
+    return archive;
+  }
+
+  const matchingPurchase = await createArchive(`${prefix}-ACHAT`);
+  const matchingSubscription = await createArchive(`${prefix}-ABO`, { type: 'abonnement' });
+  const matchingRecent = await createArchive(`${prefix}-RECENT`, { deletionDate: futureDeletion });
+  const otherPurchase = await createArchive(`${otherPrefix}-ACHAT`);
+  const outOfAmount = await createArchive(`${prefix}-MONTANT`, { total: '80.00' });
+  const outOfDate = await createArchive(`${prefix}-DATE`, { datePaiement: outOfDatePayment });
+  const remainingArchives = [
+    matchingSubscription,
+    matchingRecent,
+    otherPurchase,
+    outOfAmount,
+    outOfDate
+  ];
+  const ourArchives = [matchingPurchase, ...remainingArchives];
+  const ourNumeros = ourArchives.map((archive) => archive.numero_commande);
+
+  t.after(async () => {
+    for (const archive of created) {
+      const stillExists = await AiStoriesCommandeArchive.findByPk(archive.id);
+      if (stillExists) {
+        await sequelize.transaction(async (transaction) => {
+          await archiveService.deleteArchiveCommandeRows(archive.id, transaction);
+        });
+      }
+    }
+    await User.destroy({ where: { id: admin.id } }).catch(() => {});
+  });
+
+  const router = require('../routes/aistoriesArchives');
+  const server = await startServer(router);
+  t.after(() => server.close());
+  const adminToken = createSessionToken(admin);
+
+  // Un filtre malformé est refusé et ne doit jamais élargir la suppression.
+  const invalidBodies = [
+    { body: { ids: [], allOver10Years: true, q: prefix, from: 'invalide' }, status: 400 },
+    { body: { ids: [], allOver10Years: true, q: prefix, minAmount: 'abc' }, status: 400 },
+    { body: { ids: [], allOver10Years: true, q: prefix, from: '2026-02-01', to: '2026-01-01' }, status: 400 },
+    { body: { ids: [], allOver10Years: true, q: prefix, minAmount: 50, maxAmount: 20 }, status: 400 },
+    { body: { ids: [], allOver10Years: true, q: prefix, type: 'invalide' }, status: 422 }
+  ];
+  for (const { body, status } of invalidBodies) {
+    const rejected = await request(server.base, 'POST', '/admin/aistories-archives/delete-batch', {
+      token: adminToken,
+      body
+    });
+    assert.equal(rejected.status, status, JSON.stringify({ body, response: rejected.data }));
+  }
+  for (const archive of ourArchives) {
+    assert.ok(await AiStoriesCommandeArchive.findByPk(archive.id), `${archive.numero_commande} conservée après filtre invalide`);
+  }
+  assert.equal(await AiStoriesDeletedRegistry.count({ where: { numero_commande: ourNumeros } }), 0);
+  assert.equal(await AiStoriesAuditLog.count({
+    where: { action: 'DELETE_AFTER_10_YEARS', id_commande: ourNumeros }
+  }), 0);
+
+  const batch = await request(server.base, 'POST', '/admin/aistories-archives/delete-batch', {
+    token: adminToken,
+    body: {
+      ids: [],
+      allOver10Years: true,
+      q: prefix,
+      type: 'achat',
+      from: filterDay,
+      to: filterDay,
+      minAmount: 20,
+      maxAmount: 50
+    }
+  });
+  assert.equal(batch.status, 200, JSON.stringify(batch.data));
+  assert.equal(batch.data.deleted, 1);
+  assert.deepEqual(batch.data.commandes, [{
+    id: matchingPurchase.id,
+    numero_commande: matchingPurchase.numero_commande
+  }]);
+
+  // Seule l'archive qui correspond à tous les filtres ET à la conservation est supprimée.
+  assert.equal(await AiStoriesCommandeArchive.findByPk(matchingPurchase.id), null);
+  assert.equal(await AiStoriesPaiementArchive.count({ where: { id_commande_archive: matchingPurchase.id } }), 0);
+  assert.equal(await AiStoriesFactureArchive.count({ where: { id_commande_archive: matchingPurchase.id } }), 0);
+  for (const archive of remainingArchives) {
+    assert.ok(await AiStoriesCommandeArchive.findByPk(archive.id), `${archive.numero_commande} conservée`);
+    assert.equal(await AiStoriesPaiementArchive.count({ where: { id_commande_archive: archive.id } }), 1);
+    assert.equal(await AiStoriesFactureArchive.count({ where: { id_commande_archive: archive.id } }), 1);
+  }
+
+  const registryRows = await AiStoriesDeletedRegistry.findAll({ where: { numero_commande: ourNumeros } });
+  assert.equal(registryRows.length, 1);
+  assert.equal(registryRows[0].numero_commande, matchingPurchase.numero_commande);
+  assert.equal(Number(registryRows[0].id_admin), admin.id);
+  const auditRows = await AiStoriesAuditLog.findAll({
+    where: { action: 'DELETE_AFTER_10_YEARS', id_commande: ourNumeros }
+  });
+  assert.equal(auditRows.length, 1);
+  assert.equal(auditRows[0].id_commande, matchingPurchase.numero_commande);
+  assert.equal(Number(auditRows[0].id_admin), admin.id);
+});
+
 test('abonnement à plusieurs paiements : liste et compteur utilisent la date effective de suppression', async (t) => {
   const admin = await createUser('ADMIN');
   const owner = await createUser();

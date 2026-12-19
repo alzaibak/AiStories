@@ -41,18 +41,24 @@ export function AdminAiStoriesArchivesPage() {
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
 
+  const appliedFilterValues = useMemo(() => ({
+    ...(appliedFilters.q.trim() ? { q: appliedFilters.q.trim() } : {}),
+    ...(appliedFilters.type ? { type: appliedFilters.type } : {}),
+    ...(appliedFilters.from ? { from: appliedFilters.from } : {}),
+    ...(appliedFilters.to ? { to: appliedFilters.to } : {}),
+    ...(appliedFilters.minAmount ? { minAmount: appliedFilters.minAmount } : {}),
+    ...(appliedFilters.maxAmount ? { maxAmount: appliedFilters.maxAmount } : {})
+  }), [appliedFilters]);
+
+  const filterQuery = useMemo(() => new URLSearchParams(appliedFilterValues).toString(), [appliedFilterValues]);
+  const hasActiveFilters = Object.keys(appliedFilterValues).length > 0;
+
   const query = useMemo(() => {
-    const params = new URLSearchParams();
+    const params = new URLSearchParams(filterQuery);
     params.set('page', String(page));
     params.set('limit', '20');
-    if (appliedFilters.q.trim()) params.set('q', appliedFilters.q.trim());
-    if (appliedFilters.type) params.set('type', appliedFilters.type);
-    if (appliedFilters.from) params.set('from', appliedFilters.from);
-    if (appliedFilters.to) params.set('to', appliedFilters.to);
-    if (appliedFilters.minAmount) params.set('minAmount', appliedFilters.minAmount);
-    if (appliedFilters.maxAmount) params.set('maxAmount', appliedFilters.maxAmount);
     return params.toString();
-  }, [appliedFilters, page]);
+  }, [filterQuery, page]);
 
   useEffect(() => {
     if (!user || !['ADMIN', 'SUPER_ADMIN'].includes(user.role)) return;
@@ -69,11 +75,14 @@ export function AdminAiStoriesArchivesPage() {
   useEffect(() => {
     if (!user || !['ADMIN', 'SUPER_ADMIN'].includes(user.role)) return;
     let active = true;
-    api.get<ArchiveListResponse>('/admin/aistories-archives?over10Years=true&limit=1')
+    const params = new URLSearchParams(filterQuery);
+    params.set('over10Years', 'true');
+    params.set('limit', '1');
+    api.get<ArchiveListResponse>(`/admin/aistories-archives?${params.toString()}`)
       .then((response) => { if (active) setOver10Count(response.total); })
       .catch(() => { if (active) setOver10Count(0); });
     return () => { active = false; };
-  }, [reloadKey, user?.id, user?.role]);
+  }, [filterQuery, reloadKey, user?.id, user?.role]);
 
   if (isLoading) return <main role="status" className="grid min-h-screen place-items-center text-slate-600"><Loader2 className="animate-spin" aria-hidden="true" /><span className="sr-only">{text.loading}</span></main>;
   if (!user) return <Link to={`/${language}/admin/login`}>{text.back}</Link>;
@@ -136,7 +145,8 @@ export function AdminAiStoriesArchivesPage() {
       } else {
         const result = await api.post<{ deleted?: number }>('/admin/aistories-archives/delete-batch', {
           ids: selectAllOver10 ? [] : [...selected],
-          allOver10Years: selectAllOver10
+          allOver10Years: selectAllOver10,
+          ...(selectAllOver10 ? appliedFilterValues : {})
         });
         deletedCount = Number(result?.deleted ?? 0);
       }
@@ -175,7 +185,7 @@ export function AdminAiStoriesArchivesPage() {
 
     <BackupIndicator backup={data?.lastBackup || null} language={language} />
 
-    <form lang={language} onSubmit={(event) => { event.preventDefault(); setPage(1); setAppliedFilters(filters); }} className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
+    <form lang={language} onSubmit={(event) => { event.preventDefault(); setPage(1); setAppliedFilters(filters); setSelected(new Set()); setSelectAllOver10(false); }} className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
       <label className="text-sm font-semibold text-slate-700 sm:col-span-2">{text.search}
         <div className="mt-1.5 flex items-center gap-2 rounded-xl border border-slate-300 px-3 py-2">
           <Search size={16} className="text-slate-400" aria-hidden="true" />
@@ -203,7 +213,7 @@ export function AdminAiStoriesArchivesPage() {
       </label>
       <div className="flex items-end gap-2">
         <button type="submit" className="rounded-xl bg-emerald-900 px-4 py-2.5 text-sm font-bold text-white">{text.filter}</button>
-        <button type="button" onClick={() => { const empty = { q: '', type: '', from: '', to: '', minAmount: '', maxAmount: '' }; setFilters(empty); setAppliedFilters(empty); setPage(1); }} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700">{text.reset}</button>
+        <button type="button" onClick={() => { const empty = { q: '', type: '', from: '', to: '', minAmount: '', maxAmount: '' }; setFilters(empty); setAppliedFilters(empty); setPage(1); setSelected(new Set()); setSelectAllOver10(false); }} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700">{text.reset}</button>
       </div>
     </form>
 
@@ -215,7 +225,7 @@ export function AdminAiStoriesArchivesPage() {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-4">
         <label className="inline-flex items-center gap-2 text-sm font-semibold text-slate-700">
           <input type="checkbox" checked={selectAllOver10} onChange={(event) => { setSelectAllOver10(event.target.checked); setSelected(new Set()); }} className="h-4 w-4" />
-          {text.selectOver10} ({over10Count})
+          {hasActiveFilters ? text.selectOver10Filtered : text.selectOver10} ({over10Count})
         </label>
         <button type="button" onClick={() => setDialog({ mode: 'batch' })} disabled={selectionCount === 0} className="inline-flex items-center gap-2 rounded-xl bg-red-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-40">
           <Trash2 size={16} aria-hidden="true" /> {text.deleteSelected} ({selectionCount})

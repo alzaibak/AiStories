@@ -1340,6 +1340,7 @@ async function runArchiveJob(options = {}) {
 async function deleteArchivedCommandes({
   ids = null,
   allOver10Years = false,
+  filterWhere = null,
   adminId = null,
   ip = null,
   now = new Date()
@@ -1349,9 +1350,13 @@ async function deleteArchivedCommandes({
 
   if (allOver10Years) {
     // Même filtre que la liste : une archive dont un paiement ou une facture
-    // est encore conservé n'est pas candidate, sans bloquer les autres.
+    // est encore conservé n'est pas candidate, sans bloquer les autres. Quand
+    // des filtres de liste sont actifs, ils limitent aussi la sélection.
+    const where = filterWhere
+      ? { [Op.and]: [effectiveDeletionDateFilter(now), filterWhere] }
+      : effectiveDeletionDateFilter(now);
     commandes = await AiStoriesCommandeArchive.findAll({
-      where: effectiveDeletionDateFilter(now),
+      where,
       attributes: effectiveDeletionDateAttributes(),
       order: [['id', 'ASC']]
     });

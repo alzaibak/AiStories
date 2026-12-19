@@ -33,7 +33,13 @@ const router = express.Router();
 const admins = [authenticate, allowRoles('ADMIN', 'SUPER_ADMIN')];
 const deleteBatchSchema = z.object({
   ids: z.array(z.number().int().positive().max(Number.MAX_SAFE_INTEGER)).max(1000).optional().default([]),
-  allOver10Years: z.boolean().optional().default(false)
+  allOver10Years: z.boolean().optional().default(false),
+  q: z.string().trim().max(200).optional(),
+  type: z.enum(['achat', 'abonnement']).optional(),
+  from: z.string().trim().max(32).optional(),
+  to: z.string().trim().max(32).optional(),
+  minAmount: z.union([z.string().trim().max(32), z.number()]).optional(),
+  maxAmount: z.union([z.string().trim().max(32), z.number()]).optional()
 }).strict();
 
 function httpError(status, message, code) {
@@ -68,6 +74,52 @@ function parseDate(value, endOfDay = false) {
     date.setUTCHours(23, 59, 59, 999);
   }
   return date;
+}
+
+function hasFilterValue(value) {
+  return value !== undefined && value !== null && String(value).trim() !== '';
+}
+
+function validateDeleteFilters(body) {
+  const filters = {};
+  if (hasFilterValue(body.q)) filters.q = String(body.q).trim();
+  if (hasFilterValue(body.type)) {
+    if (!['achat', 'abonnement'].includes(String(body.type))) {
+      throw httpError(400, 'Type de filtre invalide.', 'ARCHIVE_FILTER_INVALID');
+    }
+    filters.type = String(body.type);
+  }
+  let from = null;
+  let to = null;
+  if (hasFilterValue(body.from)) {
+    from = parseDate(body.from);
+    if (!from) throw httpError(400, 'Date de début de filtre invalide.', 'ARCHIVE_FILTER_INVALID');
+    filters.from = String(body.from).trim();
+  }
+  if (hasFilterValue(body.to)) {
+    to = parseDate(body.to, true);
+    if (!to) throw httpError(400, 'Date de fin de filtre invalide.', 'ARCHIVE_FILTER_INVALID');
+    filters.to = String(body.to).trim();
+  }
+  if (from && to && from > to) {
+    throw httpError(400, 'La date de début doit précéder la date de fin.', 'ARCHIVE_FILTER_INVALID');
+  }
+  let minAmount = null;
+  let maxAmount = null;
+  for (const key of ['minAmount', 'maxAmount']) {
+    if (!hasFilterValue(body[key])) continue;
+    const amount = Number(body[key]);
+    if (!Number.isFinite(amount) || amount < 0) {
+      throw httpError(400, 'Montant de filtre invalide.', 'ARCHIVE_FILTER_INVALID');
+    }
+    if (key === 'minAmount') minAmount = amount;
+    else maxAmount = amount;
+    filters[key] = amount;
+  }
+  if (minAmount !== null && maxAmount !== null && minAmount > maxAmount) {
+    throw httpError(400, 'Le montant minimum doit être inférieur ou égal au montant maximum.', 'ARCHIVE_FILTER_INVALID');
+  }
+  return filters;
 }
 
 function buildWhere(query = {}, now = new Date()) {
@@ -245,9 +297,12 @@ router.post('/admin/aistories-archives/delete-batch', ...admins, validateBody(de
     if (!allOver10Years && !ids.length) {
       throw httpError(400, 'Aucune commande sélectionnée.', 'ARCHIVE_SELECTION_EMPTY');
     }
+    const filters = allOver10Years ? validateDeleteFilters(req.body) : {};
+    const filterWhere = Object.keys(filters).length ? buildWhere(filters) : null;
     const result = await deleteArchivedCommandes({
       ids,
       allOver10Years,
+      filterWhere,
       adminId: req.user.id,
       ip: req.ip
     });
