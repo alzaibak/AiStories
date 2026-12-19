@@ -374,6 +374,7 @@ app.use('/api/v1', require('./routes/orderEmails').router);
 app.use('/api/v1', paymentRoutes.router);
 app.use('/api/v1', require('./routes/mysteryBox'));
 app.use('/api/v1', require('./routes/returns'));
+app.use('/api/v1', require('./routes/refunds'));
 app.use('/api/v1', require('./routes/badges'));
 app.use('/api/v1', require('./routes/library'));
 app.use('/api/v1', require('./routes/security'));

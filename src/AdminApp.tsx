@@ -30,6 +30,7 @@ import {
 import { AdminChangePasswordPage, AdminPasswordResetPage, AdminRegisterPage, AdminUsersPage } from '@/pages/stories/AdminAccountPages';
 import { AdminContactMessagesPage, AdminTwoFactorPage } from '@/pages/stories/AdminSitePages';
 import { AdminReturnDetailPage, AdminReturnsPage, AdminReturnSettingsPage } from '@/pages/stories/AdminReturnsPages';
+import AdminRefundsPage from '@/pages/stories/AdminRefundsPage';
 import {
   AdminLoginPage,
   AdminStoreOrdersPage,
@@ -99,6 +100,7 @@ export default function AdminApp() {
               <Route path="money/donations" element={<AdminDonationsPage />} />
               <Route path="money/promo-codes" element={<AdminPromoCodesPage />} />
               <Route path="subscriptions" element={<AdminSubscriptionsPage />} />
+              <Route path="refunds" element={<AdminRefundsPage />} />
               <Route path="system/users" element={<AdminUsersPage />} />
               <Route path="system/change-password" element={<AdminChangePasswordPage />} />
               <Route path="system/emails" element={<AdminEmailTemplatesPage />} />

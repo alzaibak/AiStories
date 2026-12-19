@@ -90,6 +90,7 @@ const navigation: Array<{
     title: 'المال',
     links: [
       { label: 'الاشتراكات', to: 'subscriptions', icon: CircleDollarSign },
+      { label: 'استردادات AI stories', to: 'refunds', icon: RotateCcw },
       { label: 'التبرعات والحملات', to: 'money/donations', icon: Heart },
       { label: 'رموز الخصم والهدايا', to: 'money/promo-codes', icon: Tag }
     ]
@@ -129,6 +130,7 @@ const knownRoutes: Array<{ path: string; label: string }> = [
   { path: '/admin/money/donations', label: 'التبرعات والحملات' },
   { path: '/admin/money/promo-codes', label: 'رموز الخصم والهدايا' },
   { path: '/admin/subscriptions', label: 'الاشتراكات' },
+  { path: '/admin/refunds', label: 'استردادات AI stories' },
   { path: '/admin/system/users', label: 'المستخدمون والأدوار' },
   { path: '/admin/system/change-password', label: 'تغيير كلمة المرور' },
   { path: '/admin/system/emails', label: 'التذكيرات والقوالب' },
@@ -266,7 +268,7 @@ export default function AdminLayout() {
   if (user.role === 'SUPER_ADMIN' && pathWithoutLocale === '/admin/content/review-queue') {
     return <Navigate to={basePath} replace />;
   }
-  if (isEditor && pathWithoutLocale !== '/admin/system/2fa' && ['/admin/orders', '/admin/documents', '/admin/subscriptions', '/admin/system', '/admin/money', '/admin/community', '/admin/shop/mystery-boxes', '/admin/shop/returns'].some((path) => pathWithoutLocale.startsWith(path))) {
+  if (isEditor && pathWithoutLocale !== '/admin/system/2fa' && ['/admin/orders', '/admin/documents', '/admin/subscriptions', '/admin/refunds', '/admin/system', '/admin/money', '/admin/community', '/admin/shop/mystery-boxes', '/admin/shop/returns'].some((path) => pathWithoutLocale.startsWith(path))) {
     return <Navigate to={basePath} replace />;
   }
   if (twoFactorRequired) {
