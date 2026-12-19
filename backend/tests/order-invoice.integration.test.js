@@ -8,6 +8,7 @@ const express = require('express');
 const { PDFDocument } = require('pdf-lib');
 process.env.JWT_SECRET_KEY = process.env.JWT_SECRET_KEY || 'invoice-test-secret-'.repeat(4);
 const models = require('../models');
+const archiveService = require('../utils/aistoriesArchives');
 const email = require('../utils/email');
 const {
   getOrCreateOrderInvoice,
@@ -15,7 +16,7 @@ const {
   orderConfirmationAttachment
 } = require('../utils/orderInvoice');
 
-const { User, Book, StoreOrder, StoreOrderItem, OrderInvoice, ScheduledReminder } = models;
+const { User, Book, StoreOrder, StoreOrderItem, ScheduledReminder } = models;
 
 function suffix() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -79,7 +80,6 @@ async function createOrder({ title, quantity = 2, unitPrice = '12.40', shipping 
 async function cleanup(rows) {
   for (const row of rows) {
     if (!row?.order) continue;
-    await OrderInvoice.destroy({ where: { orderId: row.order.id } });
     await ScheduledReminder.destroy({
       where: {
         dedupeKey: [
@@ -88,8 +88,12 @@ async function cleanup(rows) {
         ]
       }
     });
-    await StoreOrderItem.destroy({ where: { orderId: row.order.id } });
-    await StoreOrder.destroy({ where: { id: row.order.id } });
+    // Commande payée protégée : passer par le retrait source prévu par l'archivage
+    // (drapeau de session + options.aistoriesArchiveMove), qui laisse la base
+    // supprimer en cascade la facture et les lignes de commande.
+    await models.sequelize.transaction(async (transaction) => {
+      await archiveService.deleteSourceOrder(row.order.id, transaction);
+    });
     if (row.book) await Book.destroy({ where: { id: row.book.id } });
     if (row.user) await User.destroy({ where: { id: row.user.id } });
   }
