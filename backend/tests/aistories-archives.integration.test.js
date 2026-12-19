@@ -903,6 +903,91 @@ test('abonnement à plusieurs paiements : liste et compteur utilisent la date ef
   assert.equal(await AiStoriesCommandeArchive.findByPk(pastArchive.archive.id), null, 'archive éligible supprimée');
 });
 
+test('archive sans paiement ni facture : la date effective retombe sur celle de la commande (liste et suppression)', async (t) => {
+  const admin = await createUser('ADMIN');
+  const past = yearsAgo(11);
+  const future = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+  const prefix = `ARC-SANS-ENFANTS-${suffix()}`;
+  const pastNumber = `${prefix}-PAST`;
+  const futureNumber = `${prefix}-FUTURE`;
+
+  async function createEmptyArchive(numero, deletionDate) {
+    const idSource = 900000000 + Math.floor(Math.random() * 100000000);
+    const archive = await AiStoriesCommandeArchive.create({
+      id_commande_source: idSource,
+      type_commande: 'achat',
+      numero_commande: numero,
+      statut: 'paid',
+      prix_total: '42.50',
+      devise: 'EUR',
+      date_paiement: yearsAgo(13),
+      date_conservation_fin: deletionDate,
+      date_archivage: yearsAgo(2),
+      date_suppression_autorisee: deletionDate,
+      archive_par: 'système'
+    });
+    assert.equal(await AiStoriesPaiementArchive.count({ where: { id_commande_archive: archive.id } }), 0);
+    assert.equal(await AiStoriesFactureArchive.count({ where: { id_commande_archive: archive.id } }), 0);
+    return archive;
+  }
+
+  const futureArchive = await createEmptyArchive(futureNumber, future);
+  const pastArchive = await createEmptyArchive(pastNumber, past);
+  t.after(async () => {
+    for (const archive of [futureArchive, pastArchive]) {
+      await sequelize.transaction(async (transaction) => {
+        await archiveService.deleteArchiveCommandeRows(archive.id, transaction);
+      });
+    }
+    await User.destroy({ where: { id: admin.id } }).catch(() => {});
+  });
+
+  const router = require('../routes/aistoriesArchives');
+  const server = await startServer(router);
+  t.after(() => server.close());
+  const adminToken = createSessionToken(admin);
+
+  const list = await request(server.base, 'GET', `/admin/aistories-archives?q=${encodeURIComponent(prefix)}`, { token: adminToken });
+  assert.equal(list.status, 200, JSON.stringify(list.data));
+  assert.equal(list.data.items.length, 2);
+  const futureItem = list.data.items.find((item) => item.numero_commande === futureNumber);
+  const pastItem = list.data.items.find((item) => item.numero_commande === pastNumber);
+  assert.ok(futureItem);
+  assert.ok(pastItem);
+  assert.ok(
+    Math.abs(new Date(futureItem.date_suppression_autorisee).getTime() - future.getTime()) < 1000,
+    'sans lignes enfants, la liste expose la date de la commande pour l’archive future'
+  );
+  assert.equal(futureItem.supprimable, false);
+  assert.ok(
+    Math.abs(new Date(pastItem.date_suppression_autorisee).getTime() - past.getTime()) < 1000,
+    'sans lignes enfants, la liste expose la date de la commande pour l’archive passée'
+  );
+  assert.equal(pastItem.supprimable, true);
+
+  const over10 = await request(server.base, 'GET', `/admin/aistories-archives?over10Years=true&q=${encodeURIComponent(prefix)}`, { token: adminToken });
+  assert.equal(over10.status, 200, JSON.stringify(over10.data));
+  assert.equal(over10.data.total, 1, 'le filtre plus de 10 ans utilise la date de la commande');
+  assert.equal(over10.data.items[0].numero_commande, pastNumber);
+
+  const refused = await request(server.base, 'DELETE', `/admin/aistories-archives/${futureArchive.id}`, { token: adminToken });
+  assert.equal(refused.status, 409);
+  assert.equal(refused.data.code, 'ARCHIVE_DELETION_NOT_ALLOWED');
+  assert.ok(refused.data.ineligible.some((entry) =>
+    entry.id === futureArchive.id
+      && entry.raison === 'conservation_obligatoire'
+      && Math.abs(new Date(entry.date_suppression_autorisee).getTime() - future.getTime()) < 1000
+  ), 'le refus expose la date de la commande comme date effective');
+  assert.ok(await AiStoriesCommandeArchive.findByPk(futureArchive.id), 'archive future conservée');
+
+  const deleted = await request(server.base, 'DELETE', `/admin/aistories-archives/${pastArchive.id}`, { token: adminToken });
+  assert.equal(deleted.status, 200, JSON.stringify(deleted.data));
+  assert.equal(deleted.data.deleted, 1);
+  assert.equal(await AiStoriesCommandeArchive.findByPk(pastArchive.id), null, 'archive passée supprimée avec la date de la commande');
+  assert.ok(await AiStoriesDeletedRegistry.findOne({ where: { numero_commande: pastNumber } }));
+  assert.ok(await AiStoriesAuditLog.findOne({ where: { action: 'DELETE_AFTER_10_YEARS', id_commande: pastNumber } }));
+});
+
 test('routes Archives AI stories réservées aux admins, consultation et export journalisés', async (t) => {
   const fixture = await createPaidOrder({ paidYearsAgo: 4, withInvoice: true });
   const admin = await createUser('ADMIN');
