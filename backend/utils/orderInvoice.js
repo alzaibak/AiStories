@@ -419,7 +419,10 @@ async function renderInvoicePdf(invoice) {
   totalRow('Sous-total', `${totals.subtotal || '0.00'} ${currency}`);
   if (Number(totals.discount) > 0) totalRow('Remise', `-${totals.discount} ${currency}`);
   if (Number(totals.shipping) > 0) totalRow('Livraison', `${totals.shipping} ${currency}`);
-  page.drawLine({ start: { x: 340, y: y + 6 }, end: { x: PAGE.width - PAGE.margin, y: y + 6 }, thickness: 0.5, color: COLORS.line });
+  // Le filet reste sous la dernière ligne ; on descend ensuite TOTAL pour qu'il ne traverse pas le texte.
+  const totalLineY = y + 6;
+  page.drawLine({ start: { x: 340, y: totalLineY }, end: { x: PAGE.width - PAGE.margin, y: totalLineY }, thickness: 0.5, color: COLORS.line });
+  y -= 8;
   totalRow('TOTAL', `${totals.total || amount(invoice.total)} ${currency}`, true);
 
   // Pied de page.

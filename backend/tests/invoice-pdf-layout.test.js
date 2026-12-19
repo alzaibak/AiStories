@@ -71,7 +71,9 @@ function invoiceSnapshot() {
 
 async function captureDrawCalls() {
   const calls = [];
+  const lines = [];
   const originalDrawText = PDFPage.prototype.drawText;
+  const originalDrawLine = PDFPage.prototype.drawLine;
   PDFPage.prototype.drawText = function capture(text, options = {}) {
     const value = String(text ?? '');
     calls.push({
@@ -83,6 +85,15 @@ async function captureDrawCalls() {
     });
     return originalDrawText.call(this, text, options);
   };
+  PDFPage.prototype.drawLine = function captureLine(options = {}) {
+    lines.push({
+      startX: Number(options.start?.x),
+      startY: Number(options.start?.y),
+      endX: Number(options.end?.x),
+      endY: Number(options.end?.y)
+    });
+    return originalDrawLine.call(this, options);
+  };
   try {
     const pdf = await renderInvoicePdf({
       id: 42,
@@ -92,14 +103,15 @@ async function captureDrawCalls() {
       total: '54.00',
       snapshot: invoiceSnapshot()
     });
-    return { pdf, calls };
+    return { pdf, calls, lines };
   } finally {
     PDFPage.prototype.drawText = originalDrawText;
+    PDFPage.prototype.drawLine = originalDrawLine;
   }
 }
 
 test('les titres mixtes arabe/latin et les libellés longs restent lisibles dans le PDF', async () => {
-  const { calls } = await captureDrawCalls();
+  const { calls, lines } = await captureDrawCalls();
   const textCalls = calls.filter((call) => call.width !== null);
   assert.ok(textCalls.length > 10);
 
@@ -163,4 +175,18 @@ test('les titres mixtes arabe/latin et les libellés longs restent lisibles dans
   );
   assert.ok(emailLines.length >= 2, 'l’e-mail long est réparti sur plusieurs lignes');
   for (const line of emailLines) assert.ok(line.width <= 239);
+
+  // Le filet des totaux reste au-dessus du texte TOTAL (coordonnées PDF orientées vers le haut).
+  const totalCall = textCalls.find((call) => call.text === 'TOTAL' && call.size === 12);
+  assert.ok(totalCall, 'la ligne TOTAL est dessinée');
+  const totalsRule = lines.find((line) =>
+    Math.abs(line.startX - 340) < 0.5 &&
+    Math.abs(line.startY - line.endY) < 0.01 &&
+    Math.abs(line.endX - (PAGE_WIDTH - MARGIN)) < 0.5
+  );
+  assert.ok(totalsRule, 'le filet des totaux est dessiné');
+  assert.ok(
+    totalsRule.startY - totalCall.y > 10,
+    'le filet des totaux ne traverse pas le texte TOTAL'
+  );
 });

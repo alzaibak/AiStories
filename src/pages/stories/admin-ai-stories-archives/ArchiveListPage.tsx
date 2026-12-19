@@ -225,22 +225,22 @@ export function AdminAiStoriesArchivesPage() {
         <table aria-label={text.title} className="min-w-full text-sm">
           <thead className="bg-slate-50 text-start text-xs uppercase tracking-wide text-slate-500">
             <tr>
-              <th scope="col" className="px-2.5 py-3"><input type="checkbox" aria-label={text.selectPage} checked={allPageSelected} disabled={selectAllOver10 || pageSupprimableIds.length === 0} onChange={togglePage} className="h-4 w-4" /></th>
-              <th scope="col" className="px-2.5 py-3 text-start">{text.orderNumber}</th>
-              <th scope="col" className="px-2.5 py-3 text-start">{text.paymentDate}</th>
-              <th scope="col" className="px-2.5 py-3 text-start">{text.archiveDate}</th>
-              <th scope="col" className="px-2.5 py-3 text-start">{text.client}</th>
-              <th scope="col" className="px-2.5 py-3 text-start">{text.type}</th>
-              <th scope="col" className="px-2.5 py-3 text-start">{text.total}</th>
-              <th scope="col" className="px-2.5 py-3 text-start">{text.deletionAllowed}</th>
-              <th scope="col" className="px-2.5 py-3 text-start">{text.actions}</th>
+              <th scope="col" className="px-1.5 py-3"><input type="checkbox" aria-label={text.selectPage} checked={allPageSelected} disabled={selectAllOver10 || pageSupprimableIds.length === 0} onChange={togglePage} className="h-4 w-4" /></th>
+              <th scope="col" className="px-1.5 py-3 text-start">{text.orderNumber}</th>
+              <th scope="col" className="px-1.5 py-3 text-start">{text.paymentDate}</th>
+              <th scope="col" className="px-1.5 py-3 text-start">{text.archiveDate}</th>
+              <th scope="col" className="px-1.5 py-3 text-start">{text.client}</th>
+              <th scope="col" className="px-1.5 py-3 text-start">{text.type}</th>
+              <th scope="col" className="px-1.5 py-3 text-start">{text.total}</th>
+              <th scope="col" className="px-1.5 py-3 text-start">{text.deletionAllowed}</th>
+              <th scope="col" className="px-1.5 py-3 text-start">{text.actions}</th>
             </tr>
           </thead>
           <tbody>
             {loading && <tr><td colSpan={9} className="px-4 py-10 text-center text-slate-500"><Loader2 className="mx-auto animate-spin" aria-hidden="true" /><span className="sr-only">{text.loading}</span></td></tr>}
             {!loading && !(data?.items || []).length && <tr><td colSpan={9} className="px-4 py-10 text-center text-slate-500">{text.empty}</td></tr>}
             {(data?.items || []).map((item) => <tr key={item.id} className="border-t border-slate-100 align-top">
-              <td className="px-2.5 py-3">
+              <td className="px-1.5 py-3">
                 <input
                   type="checkbox"
                   aria-label={item.numero_commande}
@@ -251,20 +251,20 @@ export function AdminAiStoriesArchivesPage() {
                   className="h-4 w-4 disabled:cursor-not-allowed disabled:opacity-40"
                 />
               </td>
-              <td className="whitespace-nowrap px-2.5 py-3 font-mono text-xs font-semibold text-slate-900">{item.numero_commande}</td>
-              <td className="whitespace-nowrap px-2.5 py-3 text-slate-600">{formatDate(item.date_paiement, language)}</td>
-              <td className="whitespace-nowrap px-2.5 py-3 text-slate-600">{formatDate(item.date_archivage, language)}</td>
-              <td className="px-2.5 py-3">
-                <p className="max-w-[140px] truncate font-semibold text-slate-900" title={item.client_nom || undefined}>{item.client_nom || '—'}</p>
-                <p className="max-w-[140px] truncate text-xs text-slate-500" title={item.client_email || undefined}>{item.client_email || ''}</p>
+              <td className="px-1.5 py-3 font-mono text-xs font-semibold text-slate-900"><span className="block max-w-[110px] truncate" title={item.numero_commande}>{item.numero_commande}</span></td>
+              <td className="whitespace-nowrap px-1.5 py-3 text-slate-600">{formatDate(item.date_paiement, language)}</td>
+              <td className="whitespace-nowrap px-1.5 py-3 text-slate-600">{formatDate(item.date_archivage, language)}</td>
+              <td className="px-1.5 py-3">
+                <p className="max-w-[130px] truncate font-semibold text-slate-900" title={item.client_nom || undefined}>{item.client_nom || '—'}</p>
+                <p className="max-w-[130px] truncate text-xs text-slate-500" title={item.client_email || undefined}>{item.client_email || ''}</p>
               </td>
-              <td className="px-2.5 py-3"><span className="whitespace-nowrap rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">{item.type_commande === 'abonnement' ? text.subscription : text.purchase}</span></td>
-              <td className="whitespace-nowrap px-2.5 py-3 font-semibold text-slate-900">{formatAmount(item.prix_total, item.devise, language)}</td>
-              <td className="whitespace-nowrap px-2.5 py-3 text-slate-600">{formatDate(item.date_suppression_autorisee, language)}</td>
-              <td className="px-2.5 py-3">
+              <td className="px-1.5 py-3"><span className="whitespace-nowrap rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">{item.type_commande === 'abonnement' ? text.subscription : text.purchase}</span></td>
+              <td className="whitespace-nowrap px-1.5 py-3 font-semibold text-slate-900">{formatAmount(item.prix_total, item.devise, language)}</td>
+              <td className="whitespace-nowrap px-1.5 py-3 text-slate-600">{formatDate(item.date_suppression_autorisee, language)}</td>
+              <td className="px-1.5 py-3">
                 <div className="flex flex-nowrap items-center gap-1">
-                  <Link to={`/${language}/admin/archives/aistories/${item.id}`} className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 px-1.5 py-1.5 text-xs font-semibold text-slate-700"><Eye size={14} aria-hidden="true" /> {text.view}</Link>
-                  {item.facture_disponible && <Link to={`/${language}/admin/archives/aistories/${item.id}`} className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 px-1.5 py-1.5 text-xs font-semibold text-slate-700"><FileText size={14} aria-hidden="true" /> {text.invoice}</Link>}
+                  <Link to={`/${language}/admin/archives/aistories/${item.id}`} aria-label={text.view} title={text.view} className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 px-1.5 py-1.5 text-xs font-semibold text-slate-700"><Eye size={14} aria-hidden="true" /><span className="hidden min-[1400px]:inline">{text.view}</span></Link>
+                  {item.facture_disponible && <Link to={`/${language}/admin/archives/aistories/${item.id}`} aria-label={text.invoice} title={text.invoice} className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 px-1.5 py-1.5 text-xs font-semibold text-slate-700"><FileText size={14} aria-hidden="true" /><span className="hidden min-[1400px]:inline">{text.invoice}</span></Link>}
                   <button type="button" disabled={!item.supprimable} title={!item.supprimable ? `${text.conservationUntil} ${formatDate(item.date_suppression_autorisee, language)}` : undefined} onClick={() => setDialog({ mode: 'single', id: item.id, label: item.numero_commande })} className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-red-200 px-1.5 py-1.5 text-xs font-semibold text-red-700 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400">
                     {item.supprimable ? <Trash2 size={14} aria-hidden="true" /> : <Lock size={14} aria-hidden="true" />} {text.delete}
                   </button>
