@@ -7,7 +7,7 @@
 
 const express = require('express');
 const { z } = require('zod');
-const { Op, literal, where: sequelizeWhere } = require('sequelize');
+const { Op } = require('sequelize');
 const {
   AiStoriesCommandeArchive,
   AiStoriesPaiementArchive,
@@ -22,26 +22,15 @@ const { readBackupDetails } = require('../services/backupHealth');
 const { renderInvoicePdf } = require('../utils/orderInvoice');
 const { toCsv } = require('../utils/csv');
 const {
+  effectiveDeletionDateAttributes,
+  effectiveDeletionDateFilter,
+  effectiveDeletionDateValue,
   deleteArchivedCommandes,
   logAudit
 } = require('../utils/aistoriesArchives');
 
 const router = express.Router();
 const admins = [authenticate, allowRoles('ADMIN', 'SUPER_ADMIN')];
-const COMMANDES_TABLE = AiStoriesCommandeArchive.getTableName();
-const PAIEMENTS_TABLE = AiStoriesPaiementArchive.getTableName();
-const FACTURES_TABLE = AiStoriesFactureArchive.getTableName();
-const COMMANDES_ALIAS = AiStoriesCommandeArchive.name;
-// Même date effective que effectiveDeletionDate() dans utils/aistoriesArchives.js :
-// la plus tardive entre la commande archive, ses paiements et ses factures.
-const EFFECTIVE_DELETION_DATE_SQL = `GREATEST(
-  \`${COMMANDES_ALIAS}\`.\`date_suppression_autorisee\`,
-  COALESCE((SELECT MAX(\`paiements\`.\`date_suppression_autorisee\`) FROM \`${PAIEMENTS_TABLE}\` AS \`paiements\` WHERE \`paiements\`.\`id_commande_archive\` = \`${COMMANDES_ALIAS}\`.\`id\`), \`${COMMANDES_ALIAS}\`.\`date_suppression_autorisee\`),
-  COALESCE((SELECT MAX(\`factures\`.\`date_suppression_autorisee\`) FROM \`${FACTURES_TABLE}\` AS \`factures\` WHERE \`factures\`.\`id_commande_archive\` = \`${COMMANDES_ALIAS}\`.\`id\`), \`${COMMANDES_ALIAS}\`.\`date_suppression_autorisee\`)
-)`;
-const effectiveDeletionDateAttributes = () => ({
-  include: [[literal(EFFECTIVE_DELETION_DATE_SQL), 'date_suppression_effective']]
-});
 const deleteBatchSchema = z.object({
   ids: z.array(z.number().int().positive().max(Number.MAX_SAFE_INTEGER)).max(1000).optional().default([]),
   allOver10Years: z.boolean().optional().default(false)
@@ -111,16 +100,9 @@ function buildWhere(query = {}, now = new Date()) {
   }
   if (String(query.over10Years || '').toLowerCase() === 'true') {
     const existingAnd = Array.isArray(where[Op.and]) ? where[Op.and] : [];
-    where[Op.and] = [...existingAnd, sequelizeWhere(literal(EFFECTIVE_DELETION_DATE_SQL), { [Op.lte]: now })];
+    where[Op.and] = [...existingAnd, effectiveDeletionDateFilter(now)];
   }
   return where;
-}
-
-function effectiveDeletionDateValue(commande) {
-  const value = typeof commande.get === 'function'
-    ? commande.get('date_suppression_effective')
-    : commande.date_suppression_effective;
-  return value || commande.date_suppression_autorisee;
 }
 
 function serializeListItem(commande, now = new Date()) {

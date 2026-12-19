@@ -21,7 +21,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { Op } = require('sequelize');
+const { Op, literal, where: sequelizeWhere } = require('sequelize');
 const {
   sequelize,
   StoreOrder,
@@ -57,6 +57,35 @@ const { ARCHIVE_TABLES } = require('./aistoriesArchiveTables');
 const ARCHIVE_AFTER_YEARS = 3;
 const CONSERVATION_YEARS = 10;
 const ARCHIVE_ACTOR = 'système';
+const COMMANDES_ALIAS = AiStoriesCommandeArchive.name;
+const PAIEMENTS_TABLE = AiStoriesPaiementArchive.getTableName();
+const FACTURES_TABLE = AiStoriesFactureArchive.getTableName();
+
+/**
+ * Date de suppression effective : la plus tardive entre la commande archive
+ * et ses paiements/factures (un abonnement peut avoir plusieurs échéances).
+ * Expression SQL unique pour la liste, les filtres et la suppression.
+ */
+const EFFECTIVE_DELETION_DATE_SQL = `GREATEST(
+  \`${COMMANDES_ALIAS}\`.\`date_suppression_autorisee\`,
+  COALESCE((SELECT MAX(\`paiements\`.\`date_suppression_autorisee\`) FROM \`${PAIEMENTS_TABLE}\` AS \`paiements\` WHERE \`paiements\`.\`id_commande_archive\` = \`${COMMANDES_ALIAS}\`.\`id\`), \`${COMMANDES_ALIAS}\`.\`date_suppression_autorisee\`),
+  COALESCE((SELECT MAX(\`factures\`.\`date_suppression_autorisee\`) FROM \`${FACTURES_TABLE}\` AS \`factures\` WHERE \`factures\`.\`id_commande_archive\` = \`${COMMANDES_ALIAS}\`.\`id\`), \`${COMMANDES_ALIAS}\`.\`date_suppression_autorisee\`)
+)`;
+
+function effectiveDeletionDateAttributes() {
+  return { include: [[literal(EFFECTIVE_DELETION_DATE_SQL), 'date_suppression_effective']] };
+}
+
+function effectiveDeletionDateFilter(now = new Date()) {
+  return sequelizeWhere(literal(EFFECTIVE_DELETION_DATE_SQL), { [Op.lte]: now });
+}
+
+function effectiveDeletionDateValue(commande) {
+  const value = typeof commande.get === 'function'
+    ? commande.get('date_suppression_effective')
+    : commande.date_suppression_effective;
+  return value || commande.date_suppression_autorisee;
+}
 
 function addYears(date, years) {
   const source = date instanceof Date ? date : new Date(date);
@@ -1308,28 +1337,6 @@ async function runArchiveJob(options = {}) {
   return { archivedOrders, archivedSubscriptions, skipped, failed, results };
 }
 
-/**
- * Date de suppression effective : la plus tardive entre la commande archive
- * et ses paiements/factures (un abonnement peut avoir plusieurs échéances).
- */
-async function effectiveDeletionDate(commande, transaction = undefined) {
-  const [paiementMax, factureMax] = await Promise.all([
-    AiStoriesPaiementArchive.max('date_suppression_autorisee', {
-      where: { id_commande_archive: commande.id },
-      transaction
-    }),
-    AiStoriesFactureArchive.max('date_suppression_autorisee', {
-      where: { id_commande_archive: commande.id },
-      transaction
-    })
-  ]);
-  const dates = [commande.date_suppression_autorisee, paiementMax, factureMax]
-    .map(toDate)
-    .filter(Boolean)
-    .map((date) => date.getTime());
-  return dates.length ? new Date(Math.max(...dates)) : null;
-}
-
 async function deleteArchivedCommandes({
   ids = null,
   allOver10Years = false,
@@ -1341,18 +1348,13 @@ async function deleteArchivedCommandes({
   const ineligible = [];
 
   if (allOver10Years) {
-    const candidates = await AiStoriesCommandeArchive.findAll({
-      where: { date_suppression_autorisee: { [Op.lte]: now } },
+    // Même filtre que la liste : une archive dont un paiement ou une facture
+    // est encore conservé n'est pas candidate, sans bloquer les autres.
+    commandes = await AiStoriesCommandeArchive.findAll({
+      where: effectiveDeletionDateFilter(now),
+      attributes: effectiveDeletionDateAttributes(),
       order: [['id', 'ASC']]
     });
-    commandes = [];
-    for (const commande of candidates) {
-      const effective = await effectiveDeletionDate(commande);
-      // La sélection « toutes les commandes de plus de 10 ans » suit la même
-      // date effective que la liste : une archive dont un paiement ou une
-      // facture est encore conservé n'est pas candidate, sans bloquer les autres.
-      if (effective && effective <= now) commandes.push(commande);
-    }
   } else {
     const normalizedIds = [...new Set((Array.isArray(ids) ? ids : []).map((value) => Number(value)).filter((value) => Number.isSafeInteger(value) && value > 0))];
     if (!normalizedIds.length) {
@@ -1363,6 +1365,7 @@ async function deleteArchivedCommandes({
     }
     commandes = await AiStoriesCommandeArchive.findAll({
       where: { id: { [Op.in]: normalizedIds } },
+      attributes: effectiveDeletionDateAttributes(),
       order: [['id', 'ASC']]
     });
     const foundIds = new Set(commandes.map((commande) => commande.id));
@@ -1370,7 +1373,7 @@ async function deleteArchivedCommandes({
       if (!foundIds.has(id)) ineligible.push({ id, numero_commande: null, raison: 'introuvable' });
     }
     for (const commande of commandes) {
-      const effective = await effectiveDeletionDate(commande);
+      const effective = toDate(effectiveDeletionDateValue(commande));
       if (!effective || effective > now) {
         ineligible.push({
           id: commande.id,
@@ -1489,6 +1492,9 @@ module.exports = {
   archiveSubscriptionById,
   findArchiveCandidates,
   runArchiveJob,
+  effectiveDeletionDateAttributes,
+  effectiveDeletionDateFilter,
+  effectiveDeletionDateValue,
   deleteArchivedCommandes,
   reapplyDeletedRegistry
 };
